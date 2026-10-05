@@ -17,11 +17,11 @@
 
 ## Milestones
 - M1 skeleton: CMake, Qt window, open + play video, audio track picker, gate. (done)
-- M2 timeline edit model + tests (pure C++, no Qt UI).
+- M2 timeline edit model + tests, timeline bar, edit hotkeys. (done)
 - M3 export: ffprobe probe (streams, keyframes via -show_packets), lossless concat + re-encode.
 - M4 whisper integration + segment model + SRT/VTT writer + remap tests.
 - M5 caption export modes + caption overlay in preview.
-- M6 polish: hotkeys, model download helper (optional), CUDA build.
+- M6 polish: filmstrip thumbnails, zoom (Z), hotkey help (?), model download helper, packaging (windeployqt).
 
 ## Test media (repo root, gitignored)
 23 Medal Valorant clips: AV1 1080p60 ~15 Mbps, 28–89 s, keyframe every 0.4 s (lossless snap ≤0.4 s).

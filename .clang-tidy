@@ -11,11 +11,15 @@ Checks: >
   -cppcoreguidelines-avoid-magic-numbers,
   -readability-magic-numbers,
   -bugprone-easily-swappable-parameters,
-  -cppcoreguidelines-owning-memory
+  -cppcoreguidelines-owning-memory,
+  -readability-braces-around-statements,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access
 # use-trailing-return-type: style churn, not safety.
 # identifier-length: i, t, ms are clear in tight scopes.
 # magic-numbers: time/unit constants read better inline.
 # easily-swappable-parameters: (start, end) pairs are the domain.
 # owning-memory: Qt parent/child ownership hands out raw new'd QObjects.
+# braces-around-statements: Google style allows one-line ifs; clang-format keeps them.
+# avoid-unchecked-container-access: _GLIBCXX_ASSERTIONS bounds-checks operator[] in every build.
 WarningsAsErrors: '*'
 HeaderFilterRegex: 'src/.*'

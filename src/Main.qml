@@ -31,8 +31,27 @@ ApplicationWindow {
     }
     function open(u) {
         errorBar.text = "";
+        timeline.duration = 0;
         player.source = u;
         player.pause();
+    }
+    function togglePlay() {
+        if (player.playing) {
+            player.pause();
+            return;
+        }
+        let p = timeline.nextPlayable(player.position);
+        if (p >= timeline.duration) p = timeline.nextPlayable(0);
+        if (p !== player.position) player.position = p;
+        player.play();
+    }
+    function removeOrRestore() {
+        const i = timeline.clipAt(player.position);
+        if (i >= 0) timeline.remove(i);
+        else timeline.fillGap(player.position);
+    }
+    function trimToPlayhead(start) {
+        timeline.trim(timeline.clipAt(player.position), start, player.position, true);
     }
     function seekBy(ms) {
         player.position = Math.min(Math.max(0, player.position + ms), player.duration);
@@ -69,7 +88,18 @@ ApplicationWindow {
         videoOutput: video
         audioOutput: AudioOutput {}
         onErrorOccurred: (error, message) => errorBar.text = message
+        onDurationChanged: timeline.duration = duration
+        // ponytail: skips cuts at position-update granularity, so a frame or two
+        // of a cut can leak into preview. Export is unaffected.
+        onPositionChanged: {
+            if (!playing) return;
+            const next = timeline.nextPlayable(position);
+            if (next >= timeline.duration) pause();
+            else if (next !== position) position = next;
+        }
     }
+
+    Timeline { id: timeline }
 
     FileDialog {
         id: openDialog
@@ -79,13 +109,21 @@ ApplicationWindow {
     }
 
     Shortcut { sequence: "Ctrl+O"; onActivated: openDialog.open() }
-    Shortcut { sequence: "Space"; enabled: win.loaded; onActivated: player.playing ? player.pause() : player.play() }
+    Shortcut { sequence: "Space"; enabled: win.loaded; onActivated: win.togglePlay() }
     Shortcut { sequence: "Left"; enabled: win.loaded; onActivated: win.seekBy(-1000) }
     Shortcut { sequence: "Right"; enabled: win.loaded; onActivated: win.seekBy(1000) }
     Shortcut { sequence: "Shift+Left"; enabled: win.loaded; onActivated: win.seekBy(-5000) }
     Shortcut { sequence: "Shift+Right"; enabled: win.loaded; onActivated: win.seekBy(5000) }
     Shortcut { sequence: "Alt+Left"; enabled: win.loaded; onActivated: win.seekBy(-200) }
     Shortcut { sequence: "Alt+Right"; enabled: win.loaded; onActivated: win.seekBy(200) }
+    Shortcut { sequence: "["; enabled: win.loaded; onActivated: player.position = timeline.edgeBefore(player.position) }
+    Shortcut { sequence: "]"; enabled: win.loaded; onActivated: player.position = timeline.edgeAfter(player.position) }
+    Shortcut { sequence: "S"; enabled: win.loaded; onActivated: timeline.split(player.position) }
+    Shortcut { sequences: ["X", StandardKey.Delete]; enabled: win.loaded; onActivated: win.removeOrRestore() }
+    Shortcut { sequence: "I"; enabled: win.loaded; onActivated: win.trimToPlayhead(true) }
+    Shortcut { sequence: "O"; enabled: win.loaded; onActivated: win.trimToPlayhead(false) }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: timeline.canUndo; onActivated: timeline.undo() }
+    Shortcut { sequences: ["Ctrl+Y", "Ctrl+Shift+Z"]; enabled: timeline.canRedo; onActivated: timeline.redo() }
 
     ColumnLayout {
         anchors.fill: parent
@@ -171,12 +209,20 @@ ApplicationWindow {
             MouseArea {
                 anchors.fill: parent
                 enabled: win.loaded
-                onClicked: player.playing ? player.pause() : player.play()
+                onClicked: win.togglePlay()
             }
             DropArea {
                 anchors.fill: parent
                 onDropped: drop => { if (drop.hasUrls) win.open(drop.urls[0]); }
             }
+        }
+
+        TimelineBar {
+            Layout.fillWidth: true
+            enabled: win.loaded
+            timeline: timeline
+            position: player.position
+            onSeek: ms => player.position = ms
         }
 
         RowLayout {
@@ -187,7 +233,7 @@ ApplicationWindow {
             Btn {
                 text: player.playing ? "Pause" : "Play"
                 Layout.preferredWidth: 72
-                onClicked: player.playing ? player.pause() : player.play()
+                onClicked: win.togglePlay()
             }
             Label {
                 text: win.fmt(player.position) + " / " + win.fmt(player.duration)
@@ -195,42 +241,15 @@ ApplicationWindow {
                 font.family: Theme.mono
                 font.pixelSize: 12
             }
-            Slider {
-                id: seek
-                Layout.fillWidth: true
-                focusPolicy: Qt.NoFocus
-                from: 0
-                to: Math.max(1, player.duration)
-                onMoved: player.position = value
-                background: Rectangle {
-                    x: seek.leftPadding
-                    y: seek.topPadding + seek.availableHeight / 2 - height / 2
-                    width: seek.availableWidth
-                    height: 4
-                    radius: 2
-                    color: Theme.border
-                    Rectangle {
-                        width: seek.visualPosition * parent.width
-                        height: parent.height
-                        radius: 2
-                        color: Theme.ink
-                    }
-                }
-                handle: Rectangle {
-                    x: seek.leftPadding + seek.visualPosition * (seek.availableWidth - width)
-                    y: seek.topPadding + seek.availableHeight / 2 - height / 2
-                    width: 12
-                    height: 12
-                    radius: 6
-                    color: Theme.surface
-                    border.color: Theme.ink
-                    border.width: 2
-                }
-                Binding on value {
-                    when: !seek.pressed
-                    value: player.position
-                }
+            Item { Layout.fillWidth: true }
+            Label {
+                text: "Keeping " + win.fmt(timeline.keptDuration)
+                color: Theme.muted
+                font.family: Theme.mono
+                font.pixelSize: 12
             }
+            Btn { text: "Undo"; enabled: timeline.canUndo; onClicked: timeline.undo() }
+            Btn { text: "Redo"; enabled: timeline.canRedo; onClicked: timeline.redo() }
         }
 
         Label {

@@ -11,6 +11,7 @@ clang-format --dry-run --Werror "${sources[@]}" src/*.h
 cmake --preset debug >/dev/null
 cmake --build --preset debug
 clang-tidy -p build/debug --quiet "${sources[@]}"
-cmake --build --preset debug --target all_qmllint
+# qmllint exits 0 on warnings; fail on them anyway.
+if cmake --build --preset debug --target all_qmllint 2>&1 | grep -E '^(Warning|Error):'; then exit 1; fi
 if [ -d tests ]; then ctest --test-dir build/debug --output-on-failure; fi
 echo "gate: ok"

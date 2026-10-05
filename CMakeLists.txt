@@ -19,9 +19,32 @@ target_compile_options(pbsub_flags INTERFACE
   $<$<CONFIG:Debug>:-fsanitize=undefined -fsanitize-trap=undefined>)
 target_compile_definitions(pbsub_flags INTERFACE _GLIBCXX_ASSERTIONS)
 
-qt_add_executable(pbsub WIN32 src/main.cpp)
+add_library(pbsub_core STATIC src/edit.cpp)
+target_link_libraries(pbsub_core PUBLIC pbsub_flags)
+target_include_directories(pbsub_core PUBLIC src)
+
+# QML lives in a static module so tests can import it too.
+qt_add_library(pbsub_ui STATIC)
 set_source_files_properties(src/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
-qt_add_qml_module(pbsub
+qt_add_qml_module(pbsub_ui
   URI Pbsub
-  QML_FILES src/Main.qml src/Theme.qml)
-target_link_libraries(pbsub PRIVATE Qt6::Quick pbsub_flags)
+  OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Pbsub
+  QML_FILES src/Main.qml src/Theme.qml src/TimelineBar.qml
+  SOURCES src/timeline.h src/timeline.cpp)
+target_link_libraries(pbsub_ui PRIVATE Qt6::Quick pbsub_core)
+
+qt_add_executable(pbsub WIN32 src/main.cpp)
+target_link_libraries(pbsub PRIVATE Qt6::Quick pbsub_uiplugin pbsub_flags)
+
+enable_testing()
+add_executable(edit_test tests/edit_test.cpp)
+target_link_libraries(edit_test PRIVATE pbsub_core)
+add_test(NAME edit COMMAND edit_test)
+
+find_package(Qt6 REQUIRED COMPONENTS QuickTest)
+qt_add_executable(ui_test tests/ui_test.cpp)
+target_compile_definitions(ui_test PRIVATE
+  QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_link_libraries(ui_test PRIVATE Qt6::QuickTest pbsub_uiplugin pbsub_flags)
+add_test(NAME ui COMMAND ui_test -o -,txt)
+set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
