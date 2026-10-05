@@ -1,0 +1,99 @@
+#include "captions.h"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "check.h"
+
+using pbsub::Caption;
+using pbsub::Engine;
+using pbsub::Word;
+using Caps = std::vector<Caption>;
+
+namespace {
+
+void Grouping() {
+  const std::vector<Word> words{
+      {0, 300, " Do"},       {300, 500, " not"},     {500, 800, " sho"},
+      {800, 900, "ot"},      {900, 1'000, " that,"}, {1'100, 1'300, " fake."},
+      {1'400, 1'600, " Go"}, {3'000, 3'200, " now"},
+  };
+  CHECK(pbsub::GroupWords(words) == (Caps{
+                                        {0, 1'300, "Do not shoot that, fake."},
+                                        {1'400, 1'600, "Go"},   // after "."
+                                        {3'000, 3'200, "now"},  // after pause
+                                    }));
+  // Width limit breaks before the word that would overflow.
+  const auto narrow = pbsub::GroupWords(words, 12);
+  CHECK(narrow.size() > 3);
+  CHECK(narrow[0].text == "Do not shoot");
+  CHECK(pbsub::GroupWords({}).empty());
+}
+
+void Formats() {
+  const Caps c{{1'500, 3'250, "Hello"}, {3'723'004, 3'724'000, "Bye"}};
+  CHECK(pbsub::ToSrt(c) ==
+        "1\n00:00:01,500 --> 00:00:03,250\nHello\n\n"
+        "2\n01:02:03,004 --> 01:02:04,000\nBye\n\n");
+  CHECK(
+      pbsub::ToVtt(c).starts_with("WEBVTT\n\n00:00:01.500 --> 00:00:03.250\n"));
+}
+
+void Remapping() {
+  // Keep [0,2000) and [5000,9000).
+  const std::vector<pbsub::Range> clips{{0, 2'000}, {5'000, 9'000}};
+  const Caps src{
+      {500, 1'500, "kept"},
+      {1'500, 6'000, "spans the cut"},
+      {2'500, 4'000, "inside the cut"},
+      {8'000, 9'500, "runs past the end"},
+  };
+  CHECK(pbsub::Remap(src, clips) == (Caps{
+                                        {500, 1'500, "kept"},
+                                        {1'500, 3'000, "spans the cut"},
+                                        {5'000, 6'000, "runs past the end"},
+                                    }));
+}
+
+void Lookup() {
+  const Caps c{{1'000, 2'000, "a"}, {3'000, 4'000, "b"}};
+  CHECK(pbsub::CaptionAt(c, 999) == -1);
+  CHECK(pbsub::CaptionAt(c, 1'000) == 0);
+  CHECK(pbsub::CaptionAt(c, 2'500) == -1);
+  CHECK(pbsub::CaptionAt(c, 3'999) == 1);
+  CHECK(pbsub::CaptionAt({}, 0) == -1);
+}
+
+void Models() {
+  CHECK(pbsub::EngineOf("ggml-parakeet-tdt-0.6b-v3-q8_0.bin") ==
+        Engine::kParakeet);
+  CHECK(pbsub::EngineOf("ggml-silero-v6.2.0.bin") == Engine::kVad);
+  CHECK(pbsub::EngineOf("ggml-large-v3-turbo-q5_0.bin") == Engine::kWhisper);
+  CHECK(pbsub::ModelName("ggml-distil-large-v3.5.bin") == "distil-large-v3.5");
+  CHECK(pbsub::ModelName("custom.gguf") == "custom.gguf");
+}
+
+void Decode() {
+  const auto one = pbsub::AudioDecodeArgs("in.mp4", 2, 3);
+  CHECK(std::ranges::find(one, "0:a:2") != one.end());
+  CHECK(one.back() == "pipe:1");
+  const auto mix = pbsub::AudioDecodeArgs("in.mp4", -1, 3);
+  CHECK(std::ranges::find(
+            mix, "[0:a:0][0:a:1][0:a:2]amix=inputs=3:normalize=0[a]") !=
+        mix.end());
+  const auto single = pbsub::AudioDecodeArgs("in.mp4", -1, 1);
+  CHECK(std::ranges::find(single, "0:a:0") != single.end());
+}
+
+}  // namespace
+
+int main() {
+  Grouping();
+  Formats();
+  Remapping();
+  Lookup();
+  Models();
+  Decode();
+  return check::Finish("captions_test");
+}

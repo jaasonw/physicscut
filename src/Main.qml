@@ -32,6 +32,7 @@ ApplicationWindow {
     function open(u) {
         errorBar.text = "";
         timeline.duration = 0;
+        transcriber.captions.clear();
         player.source = u;
         player.pause();
     }
@@ -76,6 +77,7 @@ ApplicationWindow {
     }
 
     Timeline { id: timeline }
+    Transcriber { id: transcriber }
 
     FileDialog {
         id: openDialog
@@ -141,43 +143,76 @@ ApplicationWindow {
             Btn { text: "Export"; primary: true; enabled: win.loaded; onClicked: exportDialog.open() }
         }
 
-        Rectangle {
+        RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: Theme.radius
-            color: Theme.stage
-            clip: true
+            spacing: Theme.gap
 
-            VideoOutput {
-                id: video
-                anchors.fill: parent
-            }
-            Column {
-                anchors.centerIn: parent
-                spacing: 6
-                visible: !win.loaded
-                Label {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "Drop a video here"
-                    color: "#EDEDEB"
-                    font.pixelSize: 18
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: Theme.radius
+                color: Theme.stage
+                clip: true
+
+                VideoOutput {
+                    id: video
+                    anchors.fill: parent
                 }
                 Label {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "or press Ctrl+O"
-                    color: Theme.muted
-                    font.family: Theme.mono
-                    font.pixelSize: 12
+                    id: overlay
+                    readonly property rect area: video.contentRect
+                    text: transcriber.captions.revision >= 0 ? transcriber.captions.textAt(player.position) : ""
+                    visible: text !== ""
+                    width: Math.min(implicitWidth, area.width * 0.9)
+                    x: area.x + (area.width - width) / 2
+                    y: area.y + area.height * 0.94 - height
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    color: "#FFFFFF"
+                    font.pixelSize: Math.max(14, area.height * 0.045)
+                    font.weight: Font.DemiBold
+                    padding: font.pixelSize * 0.3
+                    background: Rectangle { color: "#B3000000"; radius: 4 }
+                }
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 6
+                    visible: !win.loaded
+                    Label {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: "Drop a video here"
+                        color: "#EDEDEB"
+                        font.pixelSize: 18
+                    }
+                    Label {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: "or press Ctrl+O"
+                        color: Theme.muted
+                        font.family: Theme.mono
+                        font.pixelSize: 12
+                    }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: win.loaded
+                    onClicked: win.togglePlay()
+                }
+                DropArea {
+                    anchors.fill: parent
+                    onDropped: drop => { if (drop.hasUrls) win.open(drop.urls[0]); }
                 }
             }
-            MouseArea {
-                anchors.fill: parent
-                enabled: win.loaded
-                onClicked: win.togglePlay()
-            }
-            DropArea {
-                anchors.fill: parent
-                onDropped: drop => { if (drop.hasUrls) win.open(drop.urls[0]); }
+
+            CaptionsPanel {
+                Layout.fillHeight: true
+                Layout.preferredWidth: 340
+                visible: win.loaded
+                transcriber: transcriber
+                source: player.source
+                trackCount: player.audioTracks.length
+                position: player.position
+                onSeek: ms => player.position = ms
             }
         }
 
