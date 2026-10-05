@@ -1,0 +1,30 @@
+import QtQuick
+import QtTest
+import Pbsub
+
+Item {
+    width: 800
+    height: 600
+
+    Timeline { id: tl; duration: 10000 }
+    ExportDialog {
+        id: dlg
+        source: "file:///C:/videos/clip.final.mp4"
+        timeline: tl
+        audioTracks: 2
+    }
+
+    TestCase {
+        name: "ExportDialog"
+        when: windowShown
+
+        function test_suggestsOutputNextToSource() {
+            dlg.open();
+            tryCompare(dlg, "opened", true);
+            compare(dlg.output.toString(), "file:///C:/videos/clip.final-cut.mp4");
+            dlg.lossless = false;
+            compare(dlg.output.toString(), "file:///C:/videos/clip.final-cut.mp4");
+            dlg.close();
+        }
+    }
+}

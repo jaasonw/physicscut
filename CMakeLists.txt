@@ -19,7 +19,7 @@ target_compile_options(pbsub_flags INTERFACE
   $<$<CONFIG:Debug>:-fsanitize=undefined -fsanitize-trap=undefined>)
 target_compile_definitions(pbsub_flags INTERFACE _GLIBCXX_ASSERTIONS)
 
-add_library(pbsub_core STATIC src/edit.cpp)
+add_library(pbsub_core STATIC src/edit.cpp src/export_plan.cpp)
 target_link_libraries(pbsub_core PUBLIC pbsub_flags)
 target_include_directories(pbsub_core PUBLIC src)
 
@@ -29,8 +29,8 @@ set_source_files_properties(src/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(pbsub_ui
   URI Pbsub
   OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Pbsub
-  QML_FILES src/Main.qml src/Theme.qml src/TimelineBar.qml
-  SOURCES src/timeline.h src/timeline.cpp)
+  QML_FILES src/Main.qml src/Theme.qml src/Btn.qml src/Select.qml src/TimelineBar.qml src/ExportDialog.qml
+  SOURCES src/timeline.h src/timeline.cpp src/exporter.h src/exporter.cpp)
 target_link_libraries(pbsub_ui PRIVATE Qt6::Quick pbsub_core)
 
 qt_add_executable(pbsub WIN32 src/main.cpp)
@@ -40,8 +40,15 @@ enable_testing()
 add_executable(edit_test tests/edit_test.cpp)
 target_link_libraries(edit_test PRIVATE pbsub_core)
 add_test(NAME edit COMMAND edit_test)
+add_executable(export_plan_test tests/export_plan_test.cpp)
+target_link_libraries(export_plan_test PRIVATE pbsub_core)
+add_test(NAME export_plan COMMAND export_plan_test)
 
-find_package(Qt6 REQUIRED COMPONENTS QuickTest)
+find_package(Qt6 REQUIRED COMPONENTS QuickTest Test)
+qt_add_executable(export_test tests/export_test.cpp)
+target_link_libraries(export_test PRIVATE Qt6::Test Qt6::Quick pbsub_ui pbsub_core)
+add_test(NAME export COMMAND export_test)
+
 qt_add_executable(ui_test tests/ui_test.cpp)
 target_compile_definitions(ui_test PRIVATE
   QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")

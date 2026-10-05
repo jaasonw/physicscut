@@ -26,6 +26,7 @@ class Timeline : public QObject {
   [[nodiscard]] qint64 keptDuration() const { return edit_.KeptDuration(); }
   [[nodiscard]] bool canUndo() const { return edit_.CanUndo(); }
   [[nodiscard]] bool canRedo() const { return edit_.CanRedo(); }
+  [[nodiscard]] const pbsub::Edit& edit() const { return edit_; }
 
   // -1 when t falls in a cut.
   Q_INVOKABLE [[nodiscard]] int clipAt(qint64 t) const;

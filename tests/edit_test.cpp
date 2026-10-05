@@ -1,26 +1,14 @@
 #include "edit.h"
 
-#include <cstdlib>
-#include <iostream>
 #include <vector>
+
+#include "check.h"
 
 using pbsub::Edge;
 using pbsub::Edit;
 using pbsub::Range;
 
 namespace {
-
-int failures = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
-void Check(bool ok, const char* what, int line) {
-  if (!ok) {
-    std::cerr << "edit_test.cpp:" << line << ": FAILED " << what << '\n';
-    ++failures;
-  }
-}
-// Macro so the failure line names the expression.
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define CHECK(x) Check((x), #x, __LINE__)
 
 using Clips = std::vector<Range>;
 
@@ -130,7 +118,5 @@ int main() {
   FillGapAndJoin();
   UndoRedo();
   Queries();
-  if (failures != 0) return EXIT_FAILURE;
-  std::cout << "edit_test: ok\n";
-  return EXIT_SUCCESS;
+  return check::Finish("edit_test");
 }

@@ -59,30 +59,6 @@ ApplicationWindow {
 
     Component.onCompleted: if (initialFile.toString() !== "") open(initialFile)
 
-    component Btn: Button {
-        id: b
-        property bool primary: false
-        focusPolicy: Qt.NoFocus
-        padding: 8
-        horizontalPadding: 14
-        font.pixelSize: 13
-        contentItem: Text {
-            text: b.text
-            font: b.font
-            color: b.primary ? "#FFFFFF" : Theme.text
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            opacity: b.enabled ? 1 : 0.4
-        }
-        background: Rectangle {
-            radius: Theme.radius
-            color: b.primary ? (b.hovered ? Theme.inkHover : Theme.ink) : (b.hovered ? Theme.canvas : Theme.surface)
-            border.width: b.primary ? 0 : 1
-            border.color: Theme.border
-        }
-        scale: b.down ? 0.98 : 1
-    }
-
     MediaPlayer {
         id: player
         videoOutput: video
@@ -108,7 +84,15 @@ ApplicationWindow {
         onAccepted: win.open(selectedFile)
     }
 
+    ExportDialog {
+        id: exportDialog
+        source: player.source
+        timeline: timeline
+        audioTracks: player.audioTracks.length
+    }
+
     Shortcut { sequence: "Ctrl+O"; onActivated: openDialog.open() }
+    Shortcut { sequence: "Ctrl+S"; enabled: win.loaded; onActivated: exportDialog.open() }
     Shortcut { sequence: "Space"; enabled: win.loaded; onActivated: win.togglePlay() }
     Shortcut { sequence: "Left"; enabled: win.loaded; onActivated: win.seekBy(-1000) }
     Shortcut { sequence: "Right"; enabled: win.loaded; onActivated: win.seekBy(1000) }
@@ -142,10 +126,9 @@ ApplicationWindow {
                 elide: Text.ElideMiddle
                 Layout.fillWidth: true
             }
-            ComboBox {
+            Select {
                 id: trackBox
                 visible: player.audioTracks.length > 1
-                focusPolicy: Qt.NoFocus
                 model: player.audioTracks.map((t, i) => {
                     const title = t.stringValue(MediaMetaData.Title);
                     return "Audio " + (i + 1) + (title ? ": " + title : "");
@@ -153,28 +136,9 @@ ApplicationWindow {
                 currentIndex: player.activeAudioTrack
                 onActivated: index => player.activeAudioTrack = index
                 Layout.preferredWidth: 160
-                font.pixelSize: 13
-                contentItem: Text {
-                    leftPadding: 12
-                    text: trackBox.displayText
-                    font: trackBox.font
-                    color: Theme.text
-                    verticalAlignment: Text.AlignVCenter
-                }
-                indicator: Text {
-                    x: trackBox.width - width - 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "▾"
-                    color: Theme.muted
-                }
-                background: Rectangle {
-                    implicitHeight: 34
-                    radius: Theme.radius
-                    color: trackBox.hovered ? Theme.canvas : Theme.surface
-                    border.color: Theme.border
-                }
             }
-            Btn { text: "Open"; primary: true; onClicked: openDialog.open() }
+            Btn { text: "Open"; onClicked: openDialog.open() }
+            Btn { text: "Export"; primary: true; enabled: win.loaded; onClicked: exportDialog.open() }
         }
 
         Rectangle {

@@ -1,0 +1,4 @@
+InheritParentConfig: true
+# designated-initializers: {start, end} pair tables read better positionally.
+# cognitive-complexity: QTest macros expand to hidden branches.
+Checks: -modernize-use-designated-initializers,-readability-function-cognitive-complexity
