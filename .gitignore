@@ -1,0 +1,6 @@
+build/
+.cache/
+models/
+*.mp4
+*.mkv
+*.mov
