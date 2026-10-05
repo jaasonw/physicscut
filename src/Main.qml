@@ -91,6 +91,7 @@ ApplicationWindow {
         source: player.source
         timeline: timeline
         audioTracks: player.audioTracks.length
+        captions: transcriber.captions
     }
 
     Shortcut { sequence: "Ctrl+O"; onActivated: openDialog.open() }

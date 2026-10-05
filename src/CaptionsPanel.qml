@@ -120,38 +120,13 @@ Rectangle {
             onActivated: index => prefs.language = panel.languages[index][0]
         }
 
-        CheckBox {
+        Check {
             id: translate
             visible: panel.whisper
             enabled: !panel.transcriber.busy
             text: "Translate to English"
             checked: prefs.translate
             onToggled: prefs.translate = checked
-            font.pixelSize: 13
-            padding: 0
-            spacing: 8
-            indicator: Rectangle {
-                y: (translate.height - height) / 2
-                implicitWidth: 16
-                implicitHeight: 16
-                radius: 4
-                color: translate.checked ? Theme.ink : Theme.surface
-                border.color: translate.checked ? Theme.ink : Theme.border
-                Text {
-                    anchors.centerIn: parent
-                    visible: translate.checked
-                    text: "✓"
-                    color: "#FFFFFF"
-                    font.pixelSize: 11
-                }
-            }
-            contentItem: Text {
-                leftPadding: translate.indicator.width + translate.spacing
-                text: translate.text
-                font: translate.font
-                color: Theme.text
-                verticalAlignment: Text.AlignVCenter
-            }
         }
 
         RowLayout {

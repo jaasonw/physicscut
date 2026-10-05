@@ -65,6 +65,29 @@ void Reencode() {
   CHECK(*(std::ranges::find(silent, "-crf") + 1) == "18");
 }
 
+void Subtitles() {
+  CHECK(pbsub::SubtitleCodec("out.mp4") == "mov_text");
+  CHECK(pbsub::SubtitleCodec("X:/a.b/OUT.MKV") == "srt");
+  CHECK(pbsub::SubtitleCodec("out.webm") == "webvtt");
+
+  const Args ll = pbsub::LosslessArgs("list.txt", "out.mkv", "subs.srt");
+  const auto at = [&](const Args& a, std::string_view v) {
+    return std::ranges::find(a, v);
+  };
+  CHECK(*(at(ll, "-map") + 1) == "0");
+  CHECK(at(ll, "1:s") != ll.end());
+  CHECK(*(at(ll, "-c:s") + 1) == "srt");
+
+  const Args re =
+      pbsub::ReencodeArgs("in.mp4", {{0, 1'000}, {2'000, 3'000}}, 1, "libx264",
+                          "out.mp4", {.soft = "C:/t/s.srt", .burn = "s.srt"});
+  CHECK(*(at(re, "-filter_complex") + 1) ==
+        "[0:v:0][0:a:0][1:v:0][1:a:0]concat=n=2:v=1:a=1[cv][a0];"
+        "[cv]subtitles=filename='s.srt'[v]");
+  CHECK(at(re, "2:s") != re.end());  // after the two clip inputs
+  CHECK(*(at(re, "-c:s") + 1) == "mov_text");
+}
+
 void Progress() {
   CHECK(pbsub::ParseProgress("out_time_us=1234567") == 1'234);
   CHECK(!pbsub::ParseProgress("out_time_us=N/A"));
@@ -78,6 +101,7 @@ int main() {
   Keyframes();
   Concat();
   Reencode();
+  Subtitles();
   Progress();
   return check::Finish("export_plan_test");
 }

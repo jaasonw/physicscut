@@ -1,11 +1,13 @@
 #include "exporter.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QVariantMap>
 #include <algorithm>
 
+#include "captions.h"
 #include "export_plan.h"
 #include "timeline.h"
 
@@ -29,8 +31,9 @@ Exporter::Exporter(QObject* parent) : QObject(parent) {
     if (code == 0) {
       keyframes_ =
           pbsub::ParseKeyframes(probe_.readAllStandardOutput().toStdString());
-      emit stateChanged();
     }
+    probed_ = true;  // even when empty: no keyframes means no snapping
+    emit stateChanged();
   });
   connect(&run_, &QProcess::readyReadStandardOutput, this, [this] {
     while (run_.canReadLine()) {
@@ -70,9 +73,14 @@ void Exporter::probe(const QUrl& source) {
   probe_.kill();
   probe_.waitForFinished();
   keyframes_.clear();
+  probed_ = false;
   emit stateChanged();
   const QString ffprobe = Tool("ffprobe");
-  if (ffprobe.isEmpty()) return;  // lossless then falls back to raw starts
+  if (ffprobe.isEmpty()) {
+    probed_ = true;  // lossless falls back to unsnapped starts
+    emit stateChanged();
+    return;
+  }
   probe_.start(ffprobe, {"-v", "error", "-select_streams", "v:0",
                          "-show_entries", "packet=pts_time,flags", "-of",
                          "csv=p=0", source.toLocalFile()});
@@ -85,13 +93,19 @@ qint64 Exporter::maxSnap(Timeline* timeline) const {
 }
 
 bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
-                     bool lossless, const QString& encoder, int audioTracks) {
+                     CaptionList* captions, const QVariantMap& options) {
   if (busy() || timeline == nullptr) return false;
   error_.clear();
   stderr_tail_.clear();
   canceled_ = false;
   progress_ = 0;
   emit progressChanged();
+
+  const bool lossless = options.value("lossless", true).toBool();
+  const bool soft = options.value("soft").toBool();
+  const bool burn = options.value("burn").toBool();
+  sidecar_srt_ = options.value("srt").toBool();
+  sidecar_vtt_ = options.value("vtt").toBool();
 
   const QString src = source.toLocalFile();
   output_ = output.toLocalFile();
@@ -101,6 +115,10 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
   }
   if (QFileInfo(output_) == QFileInfo(src)) {
     Fail("Pick a different file than the source.");
+    return false;
+  }
+  if (lossless && burn) {
+    Fail("Burning captions in needs Re-encode.");
     return false;
   }
   const auto clips = pbsub::MergeTouching(timeline->edit().clips());
@@ -114,24 +132,48 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
     return false;
   }
 
+  // Lossless output starts at the snapped keyframes, so captions follow those.
+  const auto out_clips =
+      lossless ? pbsub::SnapStarts(clips, keyframes_) : clips;
+  captions_ = captions == nullptr ? std::vector<pbsub::Caption>{}
+                                  : pbsub::Remap(captions->items(), out_clips);
+  pbsub::Subtitles subs;
+  run_.setWorkingDirectory({});
+  if (!captions_.empty() && (soft || burn)) {
+    subs_ = std::make_unique<QTemporaryFile>(
+        QDir::temp().filePath("pbsub-XXXXXX.srt"));
+    if (!subs_->open()) {
+      Fail("Could not write a temporary file.");
+      return false;
+    }
+    subs_->write(pbsub::ToSrt(captions_).c_str());
+    subs_->close();
+    const QFileInfo info(subs_->fileName());
+    if (soft) subs.soft = info.absoluteFilePath().toStdString();
+    if (burn) {
+      subs.burn = info.fileName().toStdString();
+      run_.setWorkingDirectory(info.absolutePath());
+    }
+  }
+
+  total_ = 0;
+  for (const pbsub::Range& r : out_clips) total_ += r.end - r.start;
   std::vector<std::string> args;
   if (lossless) {
-    const auto snapped = pbsub::SnapStarts(clips, keyframes_);
-    total_ = 0;
-    for (const pbsub::Range& r : snapped) total_ += r.end - r.start;
     script_ = std::make_unique<QTemporaryFile>();
     if (!script_->open()) {
       Fail("Could not write a temporary file.");
       return false;
     }
-    script_->write(pbsub::ConcatScript(src.toStdString(), snapped).c_str());
+    script_->write(pbsub::ConcatScript(src.toStdString(), out_clips).c_str());
     script_->close();
     args = pbsub::LosslessArgs(script_->fileName().toStdString(),
-                               output_.toStdString());
+                               output_.toStdString(), subs.soft);
   } else {
-    total_ = timeline->edit().KeptDuration();
-    args = pbsub::ReencodeArgs(src.toStdString(), clips, audioTracks,
-                               encoder.toStdString(), output_.toStdString());
+    args = pbsub::ReencodeArgs(
+        src.toStdString(), clips, options.value("audioTracks").toInt(),
+        options.value("encoder", "libx264").toString().toStdString(),
+        output_.toStdString(), subs);
   }
   run_.start(ffmpeg, ToQt(args));
   emit stateChanged();
@@ -144,6 +186,20 @@ void Exporter::cancel() {
   run_.kill();
 }
 
+void Exporter::WriteSidecars() {
+  const QFileInfo out(output_);
+  const QString base = out.absoluteDir().filePath(out.completeBaseName());
+  const auto write = [this](const QString& path, const std::string& text) {
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+        f.write(text.c_str(), static_cast<qint64>(text.size())) < 0) {
+      error_ = "Saved the video, but could not write " + path;
+    }
+  };
+  if (sidecar_srt_) write(base + ".srt", pbsub::ToSrt(captions_));
+  if (sidecar_vtt_) write(base + ".vtt", pbsub::ToVtt(captions_));
+}
+
 void Exporter::Fail(const QString& message) {
   error_ = message;
   emit stateChanged();
@@ -152,7 +208,9 @@ void Exporter::Fail(const QString& message) {
 
 void Exporter::OnRunFinished(int code, QProcess::ExitStatus status) {
   script_ = nullptr;
+  subs_ = nullptr;
   const bool ok = !canceled_ && status == QProcess::NormalExit && code == 0;
+  if (ok && !captions_.empty()) WriteSidecars();
   if (!ok) {
     QFile::remove(output_);
     if (canceled_) {

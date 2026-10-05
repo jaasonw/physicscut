@@ -57,6 +57,8 @@ class ExportTest : public QObject {
     QVERIFY(ff.waitForFinished(60'000));
     QCOMPARE(ff.exitCode(), 0);
     source_ = QUrl::fromLocalFile(path);
+    captions_.Reset({{.start = 1'000, .end = 2'000, .text = "first"},
+                     {.start = 6'000, .end = 7'000, .text = "second"}});
   }
 
   void lossless() {
@@ -65,7 +67,7 @@ class ExportTest : public QObject {
     e.probe(source_);
     QTRY_VERIFY_WITH_TIMEOUT(e.keyframesReady(), 30'000);
     QCOMPARE(e.maxSnap(&timeline_), 500);  // 5.5s snaps to the 5s keyframe
-    QVERIFY(Run(e, "lossless.mp4", true));
+    QVERIFY(Run(e, "lossless.mp4", {{"lossless", true}}));
     const Probe p = ProbeFile(dir_.filePath("lossless.mp4"));
     QCOMPARE(p.streams, 3);
     QVERIFY2(qAbs(p.seconds - 6.0) < 0.2,
@@ -75,7 +77,7 @@ class ExportTest : public QObject {
   void reencode() {
     Cut();
     Exporter e;
-    QVERIFY(Run(e, "reencode.mp4", false));
+    QVERIFY(Run(e, "reencode.mp4", {{"lossless", false}}));
     const Probe p = ProbeFile(dir_.filePath("reencode.mp4"));
     QCOMPARE(p.streams, 3);
     QVERIFY2(qAbs(p.seconds - 5.5) < 0.1,
@@ -87,8 +89,8 @@ class ExportTest : public QObject {
     Exporter e;
     QSignalSpy done(&e, &Exporter::finished);
     const QString out = dir_.filePath("canceled.mp4");
-    QVERIFY(e.start(source_, QUrl::fromLocalFile(out), &timeline_, false,
-                    "libx264", 2));
+    QVERIFY(e.start(source_, QUrl::fromLocalFile(out), &timeline_, nullptr,
+                    {{"lossless", false}, {"audioTracks", 2}}));
     e.cancel();
     QVERIFY(done.wait(30'000));
     QVERIFY(!done.first().first().toBool());
@@ -99,7 +101,41 @@ class ExportTest : public QObject {
   void rejectsSourceAsOutput() {
     Cut();
     Exporter e;
-    QVERIFY(!e.start(source_, source_, &timeline_, true, "libx264", 2));
+    QVERIFY(!e.start(source_, source_, &timeline_, nullptr, {}));
+    QVERIFY(!e.error().isEmpty());
+  }
+
+  void losslessSoftTrackAndSidecars() {
+    Cut();
+    Exporter e;
+    e.probe(source_);
+    QTRY_VERIFY_WITH_TIMEOUT(e.keyframesReady(), 30'000);
+    QVERIFY(Run(
+        e, "soft.mp4",
+        {{"lossless", true}, {"soft", true}, {"srt", true}, {"vtt", true}}));
+    QCOMPARE(ProbeFile(dir_.filePath("soft.mp4")).streams, 4);
+    // Lossless keeps [0,3s) and the snapped [5s,8s): 6s lands at 3s + 1s.
+    QVERIFY(Read("soft.srt").contains("00:00:04,000 --> 00:00:05,000\nsecond"));
+    QVERIFY(Read("soft.vtt").startsWith("WEBVTT"));
+  }
+
+  void reencodeBurnInAndSoftTrack() {
+    Cut();
+    Exporter e;
+    QVERIFY(Run(
+        e, "burn.mp4",
+        {{"lossless", false}, {"burn", true}, {"soft", true}, {"srt", true}}));
+    QCOMPARE(ProbeFile(dir_.filePath("burn.mp4")).streams, 4);
+    // Exact cut keeps [0,3s) and [5.5s,8s): 6s lands at 3s + 0.5s.
+    QVERIFY(Read("burn.srt").contains("00:00:03,500 --> 00:00:04,500\nsecond"));
+  }
+
+  void burnInNeedsReencode() {
+    Cut();
+    Exporter e;
+    QVERIFY(!e.start(source_, QUrl::fromLocalFile(dir_.filePath("x.mp4")),
+                     &timeline_, &captions_,
+                     {{"lossless", true}, {"burn", true}}));
     QVERIFY(!e.error().isEmpty());
   }
 
@@ -108,6 +144,13 @@ class ExportTest : public QObject {
   QTemporaryDir dir_;
   QUrl source_;
   Timeline timeline_;
+  CaptionList captions_;
+
+  [[nodiscard]] QString Read(const QString& name) const {
+    QFile f(dir_.filePath(name));
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll())
+                                       : QString();
+  }
 
   // Keep [0, 3s) and [5.5s, 8s).
   void Cut() {
@@ -119,10 +162,11 @@ class ExportTest : public QObject {
     QVERIFY(timeline_.remove(1));
   }
 
-  bool Run(Exporter& e, const QString& name, bool lossless) {
+  bool Run(Exporter& e, const QString& name, QVariantMap options) {
+    options.insert("audioTracks", 2);
     QSignalSpy done(&e, &Exporter::finished);
     if (!e.start(source_, QUrl::fromLocalFile(dir_.filePath(name)), &timeline_,
-                 lossless, "libx264", 2)) {
+                 &captions_, options)) {
       return false;
     }
     return done.wait(60'000) && done.first().first().toBool();

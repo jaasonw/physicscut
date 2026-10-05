@@ -1,4 +1,5 @@
 pragma ComponentBehavior: Bound
+import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
@@ -11,6 +12,7 @@ Popup {
     required property url source
     required property Timeline timeline
     required property int audioTracks
+    required property CaptionList captions
 
     property bool lossless: true
     property url output
@@ -41,6 +43,16 @@ Popup {
         output = suggest();
     }
     onLosslessChanged: if (!exporter.busy) output = suggest()
+
+    Settings {
+        id: prefs
+        category: "export"
+        property alias soft: softBox.checked
+        property alias burn: burnBox.checked
+        property alias srt: srtBox.checked
+        property alias vtt: vttBox.checked
+        property alias encoder: encoderBox.currentIndex
+    }
 
     Exporter {
         id: exporter
@@ -81,7 +93,10 @@ Popup {
                     text: modelData.label
                     primary: dlg.lossless === modelData.value
                     enabled: !exporter.busy
-                    onClicked: dlg.lossless = modelData.value
+                    onClicked: {
+                        dlg.lossless = modelData.value;
+                        if (dlg.lossless) burnBox.checked = false;
+                    }
                     Layout.preferredWidth: 120
                 }
             }
@@ -113,6 +128,30 @@ Popup {
             model: exporter.encoders
             textRole: "label"
             valueRole: "name"
+        }
+
+        ColumnLayout {
+            visible: dlg.captions.count > 0
+            enabled: !exporter.busy
+            spacing: 8
+            Layout.fillWidth: true
+
+            Label {
+                text: "Captions"
+                color: Theme.text
+                font.weight: Font.DemiBold
+            }
+            Check { id: softBox; text: "Subtitle track viewers can turn on or off"; checked: true }
+            Check {
+                id: burnBox
+                text: "Burn into the picture (uses Re-encode)"
+                onToggled: if (checked) dlg.lossless = false
+            }
+            RowLayout {
+                spacing: 16
+                Check { id: srtBox; text: "Save .srt" }
+                Check { id: vttBox; text: "Save .vtt" }
+            }
         }
 
         RowLayout {
@@ -191,8 +230,15 @@ Popup {
                 enabled: !exporter.busy
                 onClicked: {
                     dlg.saved = "";
-                    exporter.start(dlg.source, dlg.output, dlg.timeline, dlg.lossless,
-                                   encoderBox.currentValue ?? "libx264", dlg.audioTracks);
+                    exporter.start(dlg.source, dlg.output, dlg.timeline, dlg.captions, {
+                        lossless: dlg.lossless,
+                        encoder: encoderBox.currentValue ?? "libx264",
+                        audioTracks: dlg.audioTracks,
+                        soft: softBox.checked,
+                        burn: burnBox.checked,
+                        srt: srtBox.checked,
+                        vtt: vttBox.checked
+                    });
                 }
             }
         }

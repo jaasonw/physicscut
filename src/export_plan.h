@@ -34,8 +34,21 @@ Ms MaxSnap(const std::vector<Range>& clips, const std::vector<Ms>& keyframes);
 std::string ConcatScript(std::string_view source,
                          const std::vector<Range>& clips);
 
+// Subtitle codec the output container accepts: mov_text, srt or webvtt.
+std::string SubtitleCodec(std::string_view output);
+
+// soft_srt, when set, is muxed in as a toggleable subtitle track.
 std::vector<std::string> LosslessArgs(std::string_view concat_script_path,
-                                      std::string_view output);
+                                      std::string_view output,
+                                      std::string_view soft_srt = {});
+
+// SRT files already on the output timeline; empty = off.
+struct Subtitles {
+  std::string soft;  // muxed as a toggleable track
+  // Rendered into the picture. A bare file name in ffmpeg's working dir:
+  // filter option escaping can't reliably carry drive colons and quotes.
+  std::string burn;
+};
 
 struct Encoder {
   std::string_view name;
@@ -57,7 +70,8 @@ std::vector<std::string> ReencodeArgs(std::string_view source,
                                       const std::vector<Range>& clips,
                                       int audio_tracks,
                                       std::string_view encoder,
-                                      std::string_view output);
+                                      std::string_view output,
+                                      const Subtitles& subs = {});
 
 // `-progress pipe:1` line -> output time reached, if the line carries one.
 std::optional<Ms> ParseProgress(std::string_view line);

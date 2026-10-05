@@ -1,6 +1,7 @@
 #include "export_plan.h"
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <format>
@@ -105,21 +106,37 @@ std::string ConcatScript(std::string_view source,
   return out;
 }
 
+std::string SubtitleCodec(std::string_view output) {
+  const auto dot = output.rfind('.');
+  std::string ext(dot == std::string_view::npos ? "" : output.substr(dot + 1));
+  std::ranges::transform(ext, ext.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
+  if (ext == "mkv") return "srt";
+  if (ext == "webm") return "webvtt";
+  return "mov_text";  // mp4, mov, m4v
+}
+
 std::vector<std::string> LosslessArgs(std::string_view concat_script_path,
-                                      std::string_view output) {
+                                      std::string_view output,
+                                      std::string_view soft_srt) {
   auto args = Head();
-  args.insert(args.end(),
-              {"-f", "concat", "-safe", "0", "-i",
-               std::string(concat_script_path), "-map", "0", "-c", "copy"});
+  args.insert(args.end(), {"-f", "concat", "-safe", "0", "-i",
+                           std::string(concat_script_path)});
+  if (!soft_srt.empty()) args.insert(args.end(), {"-i", std::string(soft_srt)});
+  args.insert(args.end(), {"-map", "0"});
+  if (!soft_srt.empty()) args.insert(args.end(), {"-map", "1:s"});
+  args.insert(args.end(), {"-c", "copy"});
+  if (!soft_srt.empty()) {
+    args.insert(args.end(), {"-c:s", SubtitleCodec(output)});
+  }
   Tail(args, output);
   return args;
 }
 
-std::vector<std::string> ReencodeArgs(std::string_view source,
-                                      const std::vector<Range>& clips,
-                                      int audio_tracks,
-                                      std::string_view encoder,
-                                      std::string_view output) {
+std::vector<std::string> ReencodeArgs(
+    std::string_view source, const std::vector<Range>& clips, int audio_tracks,
+    std::string_view encoder, std::string_view output, const Subtitles& subs) {
   auto args = Head();
   std::string graph;
   for (std::size_t i = 0; i < clips.size(); ++i) {
@@ -132,11 +149,21 @@ std::vector<std::string> ReencodeArgs(std::string_view source,
       graph += std::format("[{}:a:{}]", i, a);
     }
   }
-  graph += std::format("concat=n={}:v=1:a={}[v]", clips.size(), audio_tracks);
+  const bool burn = !subs.burn.empty();
+  graph += std::format("concat=n={}:v=1:a={}{}", clips.size(), audio_tracks,
+                       burn ? "[cv]" : "[v]");
   for (int a = 0; a < audio_tracks; ++a) graph += std::format("[a{}]", a);
+  if (burn) {
+    graph += std::format(";[cv]subtitles=filename='{}'[v]", subs.burn);
+  }
+  if (!subs.soft.empty()) args.insert(args.end(), {"-i", subs.soft});
   args.insert(args.end(), {"-filter_complex", graph, "-map", "[v]"});
   for (int a = 0; a < audio_tracks; ++a) {
     args.insert(args.end(), {"-map", std::format("[a{}]", a)});
+  }
+  if (!subs.soft.empty()) {
+    args.insert(args.end(), {"-map", std::format("{}:s", clips.size()), "-c:s",
+                             SubtitleCodec(output)});
   }
   const auto* enc = std::ranges::find(kEncoders, encoder, &Encoder::name);
   const std::string quality(enc == kEncoders.end() ? "23" : enc->quality);

@@ -8,9 +8,11 @@
 #include <QTemporaryFile>
 #include <QUrl>
 #include <QVariantList>
+#include <QVariantMap>
 #include <memory>
 #include <vector>
 
+#include "caption_list.h"
 #include "edit.h"
 #include "timeline.h"
 
@@ -32,16 +34,18 @@ class Exporter : public QObject {
   }
   [[nodiscard]] double progress() const { return progress_; }
   [[nodiscard]] QString error() const { return error_; }
-  [[nodiscard]] bool keyframesReady() const { return !keyframes_.empty(); }
+  [[nodiscard]] bool keyframesReady() const { return probed_; }
   [[nodiscard]] static QVariantList encoders();
 
   // Reads keyframe times of `source` in the background.
   Q_INVOKABLE void probe(const QUrl& source);
   // How far lossless export moves clip starts back, in ms.
   Q_INVOKABLE [[nodiscard]] qint64 maxSnap(Timeline* timeline) const;
+  // options: lossless, encoder, audioTracks, and caption outputs soft
+  // (subtitle track), burn (into the picture), srt / vtt (sidecar files).
   Q_INVOKABLE bool start(const QUrl& source, const QUrl& output,
-                         Timeline* timeline, bool lossless,
-                         const QString& encoder, int audioTracks);
+                         Timeline* timeline, CaptionList* captions,
+                         const QVariantMap& options);
   Q_INVOKABLE void cancel();
 
  signals:
@@ -52,15 +56,21 @@ class Exporter : public QObject {
  private:
   void Fail(const QString& message);
   void OnRunFinished(int code, QProcess::ExitStatus status);
+  void WriteSidecars();
 
   QProcess probe_;
   QProcess run_;
   std::vector<pbsub::Ms> keyframes_;
   std::unique_ptr<QTemporaryFile> script_;
+  std::unique_ptr<QTemporaryFile> subs_;
+  std::vector<pbsub::Caption> captions_;  // on the output timeline
+  bool sidecar_srt_ = false;
+  bool sidecar_vtt_ = false;
   QByteArray stderr_tail_;
   QString output_;
   QString error_;
   pbsub::Ms total_ = 0;
   double progress_ = 0;
   bool canceled_ = false;
+  bool probed_ = false;
 };

@@ -20,7 +20,7 @@
 - M2 timeline edit model + tests, timeline bar, edit hotkeys. (done)
 - M3 export: ffprobe keyframes, lossless one-pass concat, re-encode (x264/NVENC), progress, cancel. (done)
 - M4 whisper + parakeet transcription, caption list/editing/overlay, SRT/VTT writer, remap. (done)
-- M5 caption export modes + caption overlay in preview.
+- M5 caption export: soft track, sidecar .srt/.vtt, burn-in. (done; overlay landed in M4)
 - M6 polish: filmstrip thumbnails, zoom (Z), hotkey help (?), model download helper, packaging (windeployqt).
 
 ## Test media (repo root, gitignored)

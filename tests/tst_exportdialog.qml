@@ -7,11 +7,13 @@ Item {
     height: 600
 
     Timeline { id: tl; duration: 10000 }
+    Transcriber { id: tr }
     ExportDialog {
         id: dlg
         source: "file:///C:/videos/clip.final.mp4"
         timeline: tl
         audioTracks: 2
+        captions: tr.captions
     }
 
     TestCase {
