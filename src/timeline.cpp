@@ -14,7 +14,9 @@ QVariantList Timeline::clips() const {
   QVariantList out;
   out.reserve(static_cast<qsizetype>(edit_.clips().size()));
   for (const pbsub::Range& r : edit_.clips()) {
-    out.append(QVariantMap{{"start", r.start}, {"end", r.end}});
+    // int64_t is long on Linux, which QVariant has no constructor for.
+    out.append(
+        QVariantMap{{"start", qlonglong{r.start}}, {"end", qlonglong{r.end}}});
   }
   return out;
 }
