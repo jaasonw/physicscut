@@ -20,6 +20,14 @@ bool EndsSentence(std::string_view text) {
          (text.back() == '.' || text.back() == '?' || text.back() == '!');
 }
 
+std::string Lower(std::string_view s) {
+  std::string out(s);
+  std::ranges::transform(out, out.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::tolower(ch));
+  });
+  return out;
+}
+
 // HH:MM:SS<sep>mmm
 std::string Stamp(Ms ms, char sep) {
   ms = std::max<Ms>(0, ms);
@@ -107,20 +115,77 @@ int CaptionAt(const std::vector<Caption>& captions, Ms t) {
 }
 
 Engine EngineOf(std::string_view filename) {
-  std::string lower(filename);
-  std::ranges::transform(lower, lower.begin(), [](unsigned char ch) {
-    return static_cast<char>(std::tolower(ch));
-  });
-  if (lower.find("parakeet") != std::string::npos) return Engine::kParakeet;
-  if (lower.find("silero") != std::string::npos ||
-      lower.find("vad") != std::string::npos)
-    return Engine::kVad;
+  const std::string lower = Lower(filename);
+  const auto has = [&](std::string_view part) {
+    return lower.find(part) != std::string::npos;
+  };
+  if (lower.starts_with("mmproj")) return Engine::kProjector;
+  if (has("parakeet")) return Engine::kParakeet;
+  if (has("qwen") && has("asr")) return Engine::kQwenAsr;
+  if (has("silero") || has("vad")) return Engine::kVad;
   return Engine::kWhisper;
+}
+
+std::string FindProjector(std::string_view model,
+                          const std::vector<std::string>& files) {
+  constexpr std::string_view kPrefix = "mmproj-";
+  const std::string want = Lower(model);
+  std::string best;
+  std::size_t best_len = 0;
+  for (const std::string& f : files) {
+    const std::string lower = Lower(f);
+    if (!lower.starts_with(kPrefix)) continue;
+    const std::string_view rest =
+        std::string_view(lower).substr(kPrefix.size());
+    if (rest == want) return f;
+    const auto mismatch = std::ranges::mismatch(rest, want);
+    const auto len = static_cast<std::size_t>(mismatch.in1 - rest.begin());
+    if (len > best_len) {
+      best_len = len;
+      best = f;
+    }
+  }
+  return best;
+}
+
+std::string ParseQwenAsr(std::string_view output) {
+  constexpr std::string_view kTag = "<asr_text>";
+  const auto tag = output.find(kTag);
+  if (tag != std::string_view::npos) output.remove_prefix(tag + kTag.size());
+  return std::string(Trim(output));
+}
+
+std::vector<Word> SpreadWords(std::string_view text, Ms start, Ms end) {
+  std::vector<std::string_view> parts;
+  std::size_t chars = 0;
+  for (std::size_t i = 0; i < text.size();) {
+    const auto b = text.find_first_not_of(' ', i);
+    if (b == std::string_view::npos) break;
+    const auto e = std::min(text.find(' ', b), text.size());
+    parts.push_back(text.substr(b, e - b));
+    chars += e - b + 1;  // count the space too
+    i = e;
+  }
+  std::vector<Word> out;
+  const Ms span = std::max<Ms>(0, end - start);
+  const auto time_at = [&](std::size_t c) {
+    return start + (static_cast<Ms>(c) * span / static_cast<Ms>(chars));
+  };
+  std::size_t done = 0;
+  for (const std::string_view w : parts) {
+    const Ms a = time_at(done);
+    done += w.size() + 1;
+    out.push_back(
+        {.start = a, .end = time_at(done), .text = " " + std::string(w)});
+  }
+  return out;
 }
 
 std::string ModelName(std::string_view filename) {
   if (filename.starts_with("ggml-")) filename.remove_prefix(5);
-  if (filename.ends_with(".bin")) filename.remove_suffix(4);
+  for (const std::string_view ext : {".bin", ".gguf"}) {
+    if (filename.ends_with(ext)) filename.remove_suffix(ext.size());
+  }
   return std::string(filename);
 }
 

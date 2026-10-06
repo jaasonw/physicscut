@@ -40,11 +40,31 @@ std::vector<Caption> Remap(const std::vector<Caption>& captions,
 // Index of the caption showing at t, or -1.
 int CaptionAt(const std::vector<Caption>& captions, Ms t);
 
-enum class Engine : std::uint8_t { kWhisper, kParakeet, kVad };
+// kVad and kProjector are helper files, not speech models.
+enum class Engine : std::uint8_t {
+  kWhisper,
+  kParakeet,
+  kQwenAsr,
+  kVad,
+  kProjector,
+};
 
 // Engine by model filename; whisper.cpp is the fallback since most GGML
 // speech models are Whisper variants.
 Engine EngineOf(std::string_view filename);
+
+// The audio projector ("mmproj-...") that goes with a llama.cpp model:
+// "mmproj-<model file>" when present, else the one sharing the longest name
+// prefix with it. Empty when there is none.
+std::string FindProjector(std::string_view model,
+                          const std::vector<std::string>& files);
+
+// Qwen3-ASR answers "language English<asr_text>the words"; keeps the words.
+std::string ParseQwenAsr(std::string_view output);
+
+// Words of `text` spread over [start, end) by character count, for engines
+// that time whole segments only.
+std::vector<Word> SpreadWords(std::string_view text, Ms start, Ms end);
 
 // "ggml-large-v3-turbo-q5_0.bin" -> "large-v3-turbo-q5_0".
 std::string ModelName(std::string_view filename);

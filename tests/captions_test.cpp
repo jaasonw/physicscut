@@ -71,7 +71,33 @@ void Models() {
   CHECK(pbsub::EngineOf("ggml-silero-v6.2.0.bin") == Engine::kVad);
   CHECK(pbsub::EngineOf("ggml-large-v3-turbo-q5_0.bin") == Engine::kWhisper);
   CHECK(pbsub::ModelName("ggml-distil-large-v3.5.bin") == "distil-large-v3.5");
-  CHECK(pbsub::ModelName("custom.gguf") == "custom.gguf");
+  CHECK(pbsub::ModelName("Qwen3-ASR-1.7B-Q8_0.gguf") == "Qwen3-ASR-1.7B-Q8_0");
+}
+
+void Qwen() {
+  CHECK(pbsub::EngineOf("Qwen3-ASR-1.7B-Q8_0.gguf") == Engine::kQwenAsr);
+  CHECK(pbsub::EngineOf("mmproj-Qwen3-ASR-1.7B-Q8_0.gguf") ==
+        Engine::kProjector);
+  const std::vector<std::string> files{
+      "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", "mmproj-Qwen3-ASR-1.7B-bf16.gguf",
+      "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf", "Qwen3-ASR-1.7B-Q8_0.gguf"};
+  CHECK(pbsub::FindProjector("Qwen3-ASR-1.7B-Q8_0.gguf", files) ==
+        "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf");
+  // No exact match: the closest name wins over another model size.
+  CHECK(pbsub::FindProjector("qwen3-asr-1.7b-q4_k.gguf", files)
+            .starts_with("mmproj-Qwen3-ASR-1.7B"));
+  CHECK(pbsub::FindProjector("x.gguf", {"x.gguf"}).empty());
+
+  CHECK(pbsub::ParseQwenAsr("language English<asr_text>Fake. \n") == "Fake.");
+  CHECK(pbsub::ParseQwenAsr("no tag") == "no tag");
+
+  const auto w = pbsub::SpreadWords("ab cd  efgh", 1'000, 2'100);
+  CHECK(w.size() == 3);
+  CHECK(w.front().start == 1'000);
+  CHECK(w.front().text == " ab");
+  CHECK(w[1].start == w[0].end);
+  CHECK(w.back().end == 2'100);
+  CHECK(pbsub::SpreadWords("  ", 0, 100).empty());
 }
 
 void Decode() {
@@ -94,6 +120,7 @@ int main() {
   Remapping();
   Lookup();
   Models();
+  Qwen();
   Decode();
   return check::Finish("captions_test");
 }

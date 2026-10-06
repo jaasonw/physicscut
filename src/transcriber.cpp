@@ -24,6 +24,17 @@ QString DefaultModelsDir() {
   return QDir(QCoreApplication::applicationDirPath()).filePath("models");
 }
 
+QString EngineLabel(pbsub::Engine engine) {
+  switch (engine) {
+    case pbsub::Engine::kParakeet:
+      return "Parakeet";
+    case pbsub::Engine::kQwenAsr:
+      return "Qwen3-ASR";
+    default:
+      return "Whisper";
+  }
+}
+
 QStringList ToQt(const std::vector<std::string>& args) {
   QStringList out;
   for (const std::string& a : args) out.append(QString::fromStdString(a));
@@ -62,11 +73,11 @@ void Transcriber::refreshModels() {
       vad_model_ = f.absoluteFilePath();  // newest version sorts last
       continue;
     }
-    models_.append(QVariantMap{
-        {"path", f.absoluteFilePath()},
-        {"name", QString::fromStdString(pbsub::ModelName(name))},
-        {"engine",
-         engine == pbsub::Engine::kParakeet ? "Parakeet" : "Whisper"}});
+    if (engine == pbsub::Engine::kProjector) continue;  // loads with its model
+    models_.append(
+        QVariantMap{{"path", f.absoluteFilePath()},
+                    {"name", QString::fromStdString(pbsub::ModelName(name))},
+                    {"engine", EngineLabel(engine)}});
   }
   emit modelsChanged();
 }

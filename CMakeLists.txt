@@ -9,6 +9,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Quick)
 find_package(whisper REQUIRED)
 find_package(parakeet REQUIRED)
+find_package(llama REQUIRED)
+# llama.cpp's multimodal lib ships without a CMake package.
+find_library(MTMD_LIBRARY mtmd REQUIRED)
 qt_standard_project_setup(REQUIRES 6.8)
 
 add_library(pbsub_flags INTERFACE)
@@ -36,7 +39,8 @@ qt_add_qml_module(pbsub_ui
   SOURCES src/timeline.h src/timeline.cpp src/exporter.h src/exporter.cpp
     src/caption_list.h src/caption_list.cpp src/transcriber.h src/transcriber.cpp
     src/stt.h src/stt.cpp)
-target_link_libraries(pbsub_ui PRIVATE Qt6::Quick pbsub_core whisper parakeet)
+target_link_libraries(pbsub_ui PRIVATE Qt6::Quick pbsub_core whisper parakeet
+  llama ${MTMD_LIBRARY})
 
 qt_add_executable(pbsub WIN32 src/main.cpp)
 target_link_libraries(pbsub PRIVATE Qt6::Quick pbsub_uiplugin pbsub_flags)
@@ -70,3 +74,8 @@ target_compile_definitions(ui_test PRIVATE
 target_link_libraries(ui_test PRIVATE Qt6::QuickTest pbsub_uiplugin pbsub_flags)
 add_test(NAME ui COMMAND ui_test -o -,txt)
 set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Qt's import scan walks the whole source tree (clips, models, build dirs):
+# minutes over SMB. Qt is shared and Q_IMPORT_QML_PLUGIN pulls in our module.
+set_target_properties(pbsub export_test transcribe_test ui_test PROPERTIES
+  QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
