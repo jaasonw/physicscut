@@ -40,12 +40,15 @@ class Timeline : public QObject {
   Q_INVOKABLE bool fillGap(qint64 t);
   Q_INVOKABLE bool undo();
   Q_INVOKABLE bool redo();
+  void DropRedo();
 
  signals:
   void changed();
+  // An edit left an undo step (see History).
+  void recorded();
 
  private:
-  bool Notify(bool did);
+  bool Notify(bool did, bool record = false);
 
   pbsub::Edit edit_;
 };

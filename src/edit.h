@@ -49,6 +49,7 @@ class Edit {
   [[nodiscard]] bool Redo();
   [[nodiscard]] bool CanUndo() const { return !undo_.empty(); }
   [[nodiscard]] bool CanRedo() const { return !redo_.empty(); }
+  void ClearRedo() { redo_.clear(); }
 
  private:
   void Commit(std::vector<Range> next, bool record = true);

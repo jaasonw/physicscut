@@ -48,6 +48,7 @@ ApplicationWindow {
         errorBar.text = "";
         timeline.duration = 0;
         transcriber.captions.clear();
+        history.clear();
         player.source = u;
         player.pause();
     }
@@ -98,6 +99,13 @@ ApplicationWindow {
 
     Timeline { id: timeline; objectName: "timeline" }
     Transcriber { id: transcriber; objectName: "transcriber" }
+    // Ctrl+Z order across cuts and caption edits.
+    History {
+        id: history
+        objectName: "history"
+        timeline: timeline
+        captions: transcriber.captions
+    }
 
     FileDialog {
         id: openDialog
@@ -144,8 +152,8 @@ ApplicationWindow {
     Shortcut { sequences: ["X", StandardKey.Delete]; enabled: win.loaded; onActivated: win.removeOrRestore() }
     Shortcut { sequence: "I"; enabled: win.loaded; onActivated: win.trimToPlayhead(true) }
     Shortcut { sequence: "O"; enabled: win.loaded; onActivated: win.trimToPlayhead(false) }
-    Shortcut { sequences: [StandardKey.Undo]; enabled: timeline.canUndo; onActivated: timeline.undo() }
-    Shortcut { sequences: ["Ctrl+Y", "Ctrl+Shift+Z"]; enabled: timeline.canRedo; onActivated: timeline.redo() }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: history.canUndo; onActivated: history.undo() }
+    Shortcut { sequences: ["Ctrl+Y", "Ctrl+Shift+Z"]; enabled: history.canRedo; onActivated: history.redo() }
 
     ColumnLayout {
         anchors.fill: parent
@@ -155,11 +163,11 @@ ApplicationWindow {
             Layout.fillWidth: true
             window: win
             fileName: win.loaded ? win.fileName(player.source) : ""
-            canUndo: timeline.canUndo
-            canRedo: timeline.canRedo
+            canUndo: history.canUndo
+            canRedo: history.canRedo
             canExport: win.loaded
-            onUndo: timeline.undo()
-            onRedo: timeline.redo()
+            onUndo: history.undo()
+            onRedo: history.redo()
             onOpenFile: openDialog.open()
             onExportFile: exportDialog.open()
         }

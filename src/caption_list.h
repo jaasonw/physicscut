@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "captions.h"
+#include "undo.h"
 
 // Editable caption list for QML. Times are source milliseconds.
 class CaptionList : public QAbstractListModel {
@@ -41,14 +42,21 @@ class CaptionList : public QAbstractListModel {
   }
   [[nodiscard]] QStringList speakers() const { return names_; }
   [[nodiscard]] std::vector<std::string> speakerNames() const;
+  // Replaces every caption (a new transcript) as one undo step.
   // speakers: how many distinct speakers the captions use.
   void Reset(std::vector<pbsub::Caption> items, int speakers = 0);
+  [[nodiscard]] bool canUndo() const { return history_.CanUndo(); }
+  [[nodiscard]] bool canRedo() const { return history_.CanRedo(); }
+  bool Undo();
+  bool Redo();
+  void DropRedo() { history_.ClearRedo(); }
 
   Q_INVOKABLE [[nodiscard]] int indexAt(qint64 ms) const;
   Q_INVOKABLE [[nodiscard]] QString textAt(qint64 ms) const;
   Q_INVOKABLE void setText(int row, const QString& text);
   Q_INVOKABLE void remove(int row);
-  Q_INVOKABLE void clear() { Reset({}); }
+  // Empties the list and its history (a new file).
+  Q_INVOKABLE void clear();
   // 1-based speaker of the caption showing at ms, or 0.
   Q_INVOKABLE [[nodiscard]] int speakerAt(qint64 ms) const;
   Q_INVOKABLE void renameSpeaker(int speaker, const QString& name);
@@ -56,8 +64,11 @@ class CaptionList : public QAbstractListModel {
   Q_INVOKABLE void cycleSpeaker(int row);
   // Timing edits from the timeline; limit is the media length in ms. Each
   // clamps against the neighbours and returns whether anything changed.
-  Q_INVOKABLE bool retime(int row, qint64 start, qint64 end, qint64 limit);
-  Q_INVOKABLE bool shift(int row, qint64 start, qint64 limit);
+  // record=false lets a drag share one undo step.
+  Q_INVOKABLE bool retime(int row, qint64 start, qint64 end, qint64 limit,
+                          bool record = true);
+  Q_INVOKABLE bool shift(int row, qint64 start, qint64 limit,
+                         bool record = true);
   // New empty caption at ms; its row, or -1 when there's no room there.
   Q_INVOKABLE int insertAt(qint64 ms, qint64 limit);
 
@@ -65,12 +76,25 @@ class CaptionList : public QAbstractListModel {
   void edited();
   // A caption was added at row, ready for its text.
   void inserted(int row);
+  // An edit left an undo step (see History).
+  void recorded();
 
  private:
+  struct State {
+    std::vector<pbsub::Caption> items;
+    QStringList names;
+  };
+
   void Bump();
   void TimesChanged(int row);
+  void Record(State before);
+  [[nodiscard]] State Snapshot() const {
+    return {.items = items_, .names = names_};
+  }
+  void Restore(State state);
 
   std::vector<pbsub::Caption> items_;
   QStringList names_;
+  pbsub::UndoStack<State> history_;
   int revision_ = 0;
 };

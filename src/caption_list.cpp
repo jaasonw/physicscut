@@ -35,11 +35,42 @@ QHash<int, QByteArray> CaptionList::roleNames() const {
 }
 
 void CaptionList::Reset(std::vector<pbsub::Caption> items, int speakers) {
+  State next{.items = std::move(items), .names = {}};
+  for (int i = 1; i <= speakers; ++i) {
+    next.names.append(QString("Speaker %1").arg(i));
+  }
+  Record(Snapshot());
+  Restore(std::move(next));
+}
+
+void CaptionList::clear() {
+  history_.Clear();
+  Restore({});
+}
+
+bool CaptionList::Undo() {
+  auto state = history_.Undo(Snapshot());
+  if (!state) return false;
+  Restore(std::move(*state));
+  return true;
+}
+
+bool CaptionList::Redo() {
+  auto state = history_.Redo(Snapshot());
+  if (!state) return false;
+  Restore(std::move(*state));
+  return true;
+}
+
+void CaptionList::Record(State before) {
+  history_.Record(std::move(before));
+  emit recorded();
+}
+
+void CaptionList::Restore(State state) {
   beginResetModel();
-  items_ = std::move(items);
-  names_.clear();
-  for (int i = 1; i <= speakers; ++i)
-    names_.append(QString("Speaker %1").arg(i));
+  items_ = std::move(state.items);
+  names_ = std::move(state.names);
   endResetModel();
   Bump();
 }
@@ -59,32 +90,41 @@ void CaptionList::renameSpeaker(int speaker, const QString& name) {
   if (speaker < 1 || speaker > names_.size()) return;
   const QString next = name.trimmed();
   if (names_.at(speaker - 1) == next) return;
+  Record(Snapshot());
   names_[speaker - 1] = next;
   Bump();
 }
 
 void CaptionList::cycleSpeaker(int row) {
   if (row < 0 || row >= count() || names_.isEmpty()) return;
+  Record(Snapshot());
   int& s = items_.at(static_cast<std::size_t>(row)).speaker;
   s = s >= names_.size() ? 1 : s + 1;
   emit dataChanged(index(row), index(row), {kSpeaker});
   Bump();
 }
 
-bool CaptionList::retime(int row, qint64 start, qint64 end, qint64 limit) {
-  if (row < 0 || !pbsub::RetimeCaption(items_, static_cast<std::size_t>(row),
-                                       start, end, limit)) {
+bool CaptionList::retime(int row, qint64 start, qint64 end, qint64 limit,
+                         bool record) {
+  if (row < 0) return false;
+  State before = record ? Snapshot() : State{};
+  if (!pbsub::RetimeCaption(items_, static_cast<std::size_t>(row), start, end,
+                            limit)) {
     return false;
   }
+  if (record) Record(std::move(before));
   TimesChanged(row);
   return true;
 }
 
-bool CaptionList::shift(int row, qint64 start, qint64 limit) {
-  if (row < 0 || !pbsub::MoveCaption(items_, static_cast<std::size_t>(row),
-                                     start, limit)) {
+bool CaptionList::shift(int row, qint64 start, qint64 limit, bool record) {
+  if (row < 0) return false;
+  State before = record ? Snapshot() : State{};
+  if (!pbsub::MoveCaption(items_, static_cast<std::size_t>(row), start,
+                          limit)) {
     return false;
   }
+  if (record) Record(std::move(before));
   TimesChanged(row);
   return true;
 }
@@ -95,6 +135,7 @@ int CaptionList::insertAt(qint64 ms, qint64 limit) {
   const auto at = pbsub::InsertCaption(next, ms, limit);
   if (!at) return -1;
   const int row = static_cast<int>(*at);
+  Record(Snapshot());
   beginInsertRows({}, row, row);
   items_ = std::move(next);
   endInsertRows();
@@ -124,6 +165,7 @@ void CaptionList::setText(int row, const QString& text) {
   std::string& cur = items_.at(static_cast<std::size_t>(row)).text;
   std::string next = text.trimmed().toStdString();
   if (cur == next) return;
+  Record(Snapshot());
   cur = std::move(next);
   emit dataChanged(index(row), index(row), {kText});
   Bump();
@@ -131,6 +173,7 @@ void CaptionList::setText(int row, const QString& text) {
 
 void CaptionList::remove(int row) {
   if (row < 0 || row >= count()) return;
+  Record(Snapshot());
   beginRemoveRows({}, row, row);
   items_.erase(items_.begin() + row);
   endRemoveRows();

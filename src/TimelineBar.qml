@@ -307,6 +307,8 @@ Item {
                     property real fromStart: 0
                     property real fromEnd: 0
                     property bool moved: false
+                    // Until the drag first changes something, so it records once.
+                    property bool first: true
 
                     // Tiny blocks only grow from the end, so they stay grabbable.
                     function edgeAt(x) {
@@ -326,6 +328,7 @@ Item {
                         fromStart = block.start;
                         fromEnd = block.end;
                         moved = false;
+                        first = true;
                     }
                     onPositionChanged: mouse => {
                         if (!(pressedButtons & Qt.LeftButton)) return;
@@ -335,9 +338,11 @@ Item {
                         moved = true;
                         const dms = Math.round(dx / lane.width * bar.duration);
                         const limit = bar.timeline.duration;
-                        if (mode === 0) bar.captions.shift(block.index, fromStart + dms, limit);
-                        else if (mode === 1) bar.captions.retime(block.index, fromStart + dms, block.end, limit);
-                        else bar.captions.retime(block.index, block.start, fromEnd + dms, limit);
+                        let did = false;
+                        if (mode === 0) did = bar.captions.shift(block.index, fromStart + dms, limit, first);
+                        else if (mode === 1) did = bar.captions.retime(block.index, fromStart + dms, block.end, limit, first);
+                        else did = bar.captions.retime(block.index, block.start, fromEnd + dms, limit, first);
+                        if (did) first = false;
                         bar.seek(mode === 2 ? block.end - 1 : block.start);
                     }
                     onClicked: mouse => { if (mouse.button === Qt.LeftButton && !moved) bar.seek(block.start); }

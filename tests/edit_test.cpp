@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "check.h"
+#include "undo.h"
 
 using pbsub::Edge;
 using pbsub::Edit;
@@ -110,6 +111,26 @@ void Queries() {
   CHECK(e.NextPlayable(5'000) == 10'000);
 }
 
+void Snapshots() {
+  pbsub::UndoStack<int> u;
+  CHECK(!u.CanUndo());
+  u.Record(1);  // 1 -> 2
+  u.Record(2);  // 2 -> 3
+  CHECK(u.Undo(3) == 2);
+  CHECK(u.Undo(2) == 1);
+  CHECK(!u.Undo(1));
+  CHECK(u.Redo(1) == 2);
+  u.Record(2);  // a new edit drops what's left to redo
+  CHECK(!u.CanRedo());
+  CHECK(u.Undo(9) == 2);
+  u.ClearRedo();
+  CHECK(!u.CanRedo());
+  for (int i = 0; i < 300; ++i) u.Record(i);  // capped, oldest dropped
+  std::size_t n = 0;
+  for (auto cur = u.Undo(0); cur; cur = u.Undo(*cur)) ++n;
+  CHECK(n == pbsub::UndoStack<int>::kMax);
+}
+
 }  // namespace
 
 int main() {
@@ -118,5 +139,6 @@ int main() {
   FillGapAndJoin();
   UndoRedo();
   Queries();
+  Snapshots();
   return check::Finish("edit_test");
 }

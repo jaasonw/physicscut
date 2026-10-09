@@ -41,7 +41,7 @@ qt_add_qml_module(pbsub_ui
   SOURCES src/timeline.h src/timeline.cpp src/exporter.h src/exporter.cpp
     src/caption_list.h src/caption_list.cpp src/transcriber.h src/transcriber.cpp
     src/stt.h src/stt.cpp src/diarizer.h src/diarizer.cpp
-    src/waveform.h src/waveform.cpp
+    src/waveform.h src/waveform.cpp src/history.h src/history.cpp
   RESOURCES assets/fonts/Geist.ttf assets/fonts/GeistMono.ttf)
 # transcribe.cpp is loaded at runtime; only its header is needed here.
 target_include_directories(pbsub_ui PRIVATE third_party/transcribe/include)
