@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -54,6 +55,25 @@ int AssignSpeakers(std::vector<Caption>& captions,
 // Prefixes "Name: " from names[speaker - 1]; captions without one stay as-is.
 std::vector<Caption> WithSpeakerNames(const std::vector<Caption>& captions,
                                       const std::vector<std::string>& names);
+
+// Shortest caption a drag or insert can leave.
+inline constexpr Ms kMinCaption = 200;
+
+// Sets caption i to [start, end), clamped between its neighbours (and to
+// [0, limit] when limit > 0) and at least kMinCaption long. Passing the
+// current value for one edge keeps that edge still. False when unchanged.
+bool RetimeCaption(std::vector<Caption>& captions, std::size_t i, Ms start,
+                   Ms end, Ms limit);
+
+// Shifts caption i to begin at `start`, keeping its length, within the same
+// bounds as RetimeCaption. False when unchanged.
+bool MoveCaption(std::vector<Caption>& captions, std::size_t i, Ms start,
+                 Ms limit);
+
+// Adds an empty caption at `at`, up to `length` long or until the next one
+// starts. Returns its index; nullopt when `at` is taken or there's no room.
+std::optional<std::size_t> InsertCaption(std::vector<Caption>& captions, Ms at,
+                                         Ms limit, Ms length = 2000);
 
 // Index of the caption showing at t, or -1.
 int CaptionAt(const std::vector<Caption>& captions, Ms t);

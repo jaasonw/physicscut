@@ -25,9 +25,9 @@ Popup {
     closePolicy: exporter.busy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     background: Rectangle {
-        color: Theme.surface
+        color: Theme.panel
         radius: 8
-        border.color: Theme.border
+        border.color: Theme.divider
     }
 
     function suggest() {
@@ -170,9 +170,10 @@ Popup {
                 enabled: !exporter.busy
                 font.family: Theme.mono
                 font.pixelSize: 12
+                color: Theme.text
                 selectByMouse: true
                 onEditingFinished: dlg.output = "file:///" + text.replace(/\\/g, "/")
-                background: Rectangle { radius: Theme.radius; border.color: Theme.border; color: Theme.surface; implicitHeight: 34 }
+                background: Rectangle { radius: Theme.radius; color: Theme.field; implicitHeight: 32 }
             }
             Btn { text: "Browse"; enabled: !exporter.busy; onClicked: saveDialog.open() }
         }
@@ -182,13 +183,13 @@ Popup {
             visible: exporter.busy
             Layout.fillWidth: true
             value: exporter.progress
-            background: Rectangle { implicitHeight: 4; radius: 2; color: Theme.border }
+            background: Rectangle { implicitHeight: 2; radius: 1; color: Theme.field }
             contentItem: Item {
                 Rectangle {
                     width: bar.visualPosition * parent.width
                     height: parent.height
                     radius: 2
-                    color: Theme.ink
+                    color: Theme.accent
                 }
             }
         }
@@ -210,9 +211,9 @@ Popup {
             Layout.fillWidth: true
             text: "Saved " + dlg.localPath(dlg.saved)
             wrapMode: Text.Wrap
-            color: "#346538"
+            color: Theme.okText
             padding: 8
-            background: Rectangle { color: "#EDF3EC"; radius: Theme.radius }
+            background: Rectangle { color: Theme.okBg; radius: Theme.radius }
         }
 
         RowLayout {

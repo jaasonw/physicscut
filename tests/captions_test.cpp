@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "check.h"
+#include "peaks.h"
 
 using pbsub::Caption;
 using pbsub::Engine;
@@ -125,6 +126,55 @@ void Speakers() {
         Engine::kDiarizer);
 }
 
+void Editing() {
+  Caps c{{1'000, 2'000, "a"}, {3'000, 4'000, "b"}};
+  // Drag a's end into b: stops at b's start.
+  CHECK(pbsub::RetimeCaption(c, 0, 1'000, 3'500, 10'000));
+  CHECK(c[0].end == 3'000);
+  // Drag a's start past its end: keeps the minimum length, end stays.
+  CHECK(pbsub::RetimeCaption(c, 0, 2'990, 3'000, 10'000));
+  CHECK(c[0].start == 3'000 - pbsub::kMinCaption);
+  CHECK(c[0].end == 3'000);
+  CHECK(!pbsub::RetimeCaption(c, 0, c[0].start, c[0].end, 10'000));
+  // The last caption can't run past the media.
+  CHECK(pbsub::RetimeCaption(c, 1, 3'000, 20'000, 10'000));
+  CHECK(c[1].end == 10'000);
+
+  Caps m{{1'000, 2'000, "a"}, {5'000, 6'000, "b"}};
+  CHECK(pbsub::MoveCaption(m, 0, 4'500, 0));  // stops against b, same length
+  CHECK(m[0].start == 4'000);
+  CHECK(m[0].end == 5'000);
+  CHECK(pbsub::MoveCaption(m, 0, -500, 0));
+  CHECK(m[0].start == 0);
+  CHECK(!pbsub::MoveCaption(m, 9, 0, 0));
+
+  Caps ins{{1'000, 2'000, "a"}, {3'000, 4'000, "b"}};
+  CHECK(pbsub::InsertCaption(ins, 2'000, 10'000) == 1U);  // fills the gap
+  CHECK(ins[1].start == 2'000);
+  CHECK(ins[1].end == 3'000);
+  CHECK(ins[1].text.empty());
+  CHECK(!pbsub::InsertCaption(ins, 1'500, 10'000));  // inside a caption
+  CHECK(pbsub::InsertCaption(ins, 9'000, 10'000) == 3U);
+  CHECK(ins.back().end == 10'000);  // capped by the media length
+  CHECK(!pbsub::InsertCaption(ins, 9'950, 10'000));  // too little room
+}
+
+void Peaks() {
+  pbsub::PeakBuilder b(3);
+  b.Add(std::vector<float>{0.1F, -0.5F});  // bin spans two chunks
+  b.Add(std::vector<float>{0.2F, 0.3F, -0.9F, 0.0F, 0.4F});
+  CHECK(b.peaks() == (std::vector<float>{0.5F, 0.9F}));
+  b.Finish();  // partial last bin
+  CHECK(b.peaks().size() == 3);
+  CHECK(b.peaks().back() == 0.4F);
+  CHECK(b.loudest() == 0.9F);
+  CHECK(b.MaxIn(1, 99) == 0.9F);
+  CHECK(b.MaxIn(2, 3) == 0.4F);
+  CHECK(b.MaxIn(5, 9) == 0.0F);
+  b.Clear();
+  CHECK(b.peaks().empty());
+}
+
 void Decode() {
   const auto one = pbsub::AudioDecodeArgs("in.mp4", 2, 3);
   CHECK(std::ranges::find(one, "0:a:2") != one.end());
@@ -147,6 +197,8 @@ int main() {
   Models();
   Qwen();
   Speakers();
+  Editing();
+  Peaks();
   Decode();
   return check::Finish("captions_test");
 }

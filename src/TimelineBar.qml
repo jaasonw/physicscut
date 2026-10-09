@@ -2,26 +2,52 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Pbsub
 
-// Clips as blocks over the source duration. Drag empty space to scrub, drag a
-// clip's edge handle to trim, double-click to split or restore, hover for x.
+// Ruler, waveform row and caption lane over the source duration.
+// Waveform row: click or drag to scrub, drag a blue clip edge to trim,
+// double-click to split or restore; cut parts are shaded. Caption lane:
+// click to jump, drag edges or body to retime, double-click to add.
 Item {
     id: bar
 
     required property Timeline timeline
     required property real position
+    property url source
+    property int audioTrack: 0
+    property CaptionList captions: null
     signal seek(real ms)
 
     readonly property real duration: Math.max(1, timeline.duration)
+    readonly property real rulerH: 18
+    readonly property real waveH: 72
+    readonly property real laneH: captions !== null ? 30 : 0
     readonly property real handleW: 8
     property int hovered: -1
 
-    implicitHeight: 64
+    implicitHeight: rulerH + waveH + (laneH > 0 ? laneH + 6 : 0)
 
     function xOf(ms) { return ms / duration * width; }
     function msAt(x) { return Math.round(Math.min(Math.max(0, x / width * duration), timeline.duration)); }
+    function clock(ms) {
+        const s = Math.round(ms / 1000);
+        return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+    }
+    function fmt(ms) {
+        const t = Math.max(0, Math.round(ms / 10));
+        const cs = t % 100, s = Math.floor(t / 100) % 60, m = Math.floor(t / 6000);
+        return m + ":" + String(s).padStart(2, "0") + "." + String(cs).padStart(2, "0");
+    }
 
-    // {i, start} for the handle under x, or null. Handles sit inside the clip,
-    // so at a seam the left half grabs the left clip's end.
+    // Major tick spacing: the first step leaving ~90 px between labels.
+    readonly property real majorMs: {
+        const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+        for (const s of steps) {
+            if (xOf(s * 1000) >= 90) return s * 1000;
+        }
+        return 3600000;
+    }
+
+    // {i, start} for the clip edge under x, or null. At a seam the left half
+    // grabs the left clip's end.
     function handleAt(x) {
         const clips = timeline.clips;
         for (let i = 0; i < clips.length; i++) {
@@ -42,55 +68,161 @@ Item {
         return -1;
     }
 
+    // Ruler.
+    Item {
+        id: ruler
+        width: bar.width
+        height: bar.rulerH
+        Repeater {
+            // Minor ticks every tenth of a major step; the half-way one taller.
+            model: Math.floor(bar.duration / (bar.majorMs / 10)) + 1
+            delegate: Rectangle {
+                required property int index
+                visible: index % 10 !== 0
+                x: bar.xOf(index * bar.majorMs / 10)
+                y: ruler.height - height
+                width: 1
+                height: index % 5 === 0 ? 6 : 3
+                color: Theme.tickMinor
+            }
+        }
+        Repeater {
+            model: Math.floor(bar.duration / bar.majorMs) + 1
+            delegate: Row {
+                required property int index
+                x: bar.xOf(index * bar.majorMs)
+                spacing: 5
+                Rectangle { width: 1; height: 6; color: Theme.tickMajor }
+                Text {
+                    text: bar.clock(parent.index * bar.majorMs)
+                    color: Theme.faint
+                    font.family: Theme.mono
+                    font.pixelSize: 10
+                }
+            }
+        }
+    }
+
+    // Waveform row.
     Rectangle {
         id: track
-        anchors.fill: parent
+        y: bar.rulerH
+        width: bar.width
+        height: bar.waveH
         z: 1  // above the MouseArea; only the x button takes clicks
-        radius: Theme.radius
-        color: Theme.border
+        radius: 2
+        color: Theme.waveBg
+        clip: true
 
+        // Caption spans, tinted by speaker.
+        Repeater {
+            model: bar.captions
+            delegate: Rectangle {
+                id: region
+                required property real start
+                required property real end
+                required property int speaker
+                readonly property bool on: bar.position >= start && bar.position < end
+                readonly property int tone: speaker > 0 ? speaker : 1
+                x: bar.xOf(start)
+                width: Math.max(1, bar.xOf(end) - x)
+                height: track.height
+                color: speaker > 0 ? Theme.speaker(on ? Theme.speakerRegionOn : Theme.speakerRegion, tone)
+                                   : on ? "#14FFFFFF" : "#08FFFFFF"
+                Rectangle {
+                    width: 1
+                    height: parent.height
+                    color: region.speaker > 0 ? Theme.speaker(region.on ? Theme.speakerEdgeOn : Theme.speakerEdge, region.tone) : "#22FFFFFF"
+                }
+                Rectangle {
+                    x: parent.width - 1
+                    width: 1
+                    height: parent.height
+                    color: region.speaker > 0 ? Theme.speaker(region.on ? Theme.speakerEdgeOn : Theme.speakerEdge, region.tone) : "#22FFFFFF"
+                }
+            }
+        }
+
+        Rectangle {
+            y: track.height / 2
+            width: track.width
+            height: 1
+            color: Theme.waveMid
+        }
+
+        Waveform {
+            anchors.fill: parent
+            anchors.topMargin: 2
+            anchors.bottomMargin: 2
+            source: bar.source
+            track: bar.audioTrack
+            duration: bar.duration
+            playhead: bar.position
+            color: Theme.wave
+            playedColor: Theme.played
+        }
+
+        // Cut-out parts: shade everything between kept clips.
+        Repeater {
+            model: {
+                const clips = bar.timeline.clips;
+                const gaps = [];
+                let from = 0;
+                for (const c of clips) {
+                    if (c.start > from) gaps.push({ start: from, end: c.start });
+                    from = c.end;
+                }
+                if (from < bar.timeline.duration) gaps.push({ start: from, end: bar.timeline.duration });
+                return gaps;
+            }
+            delegate: Rectangle {
+                required property var modelData
+                x: bar.xOf(modelData.start)
+                width: Math.max(1, bar.xOf(modelData.end) - x)
+                height: track.height
+                color: Theme.cutShade
+            }
+        }
+
+        // Clip edges: the trim handles.
         Repeater {
             model: bar.timeline.clips
-            delegate: Rectangle {
+            delegate: Item {
                 id: clip
                 required property var modelData
                 required property int index
                 x: bar.xOf(modelData.start)
                 width: Math.max(1, bar.xOf(modelData.end) - x)
                 height: track.height
-                radius: Theme.radius
-                color: Theme.accentBg
-                border.color: Theme.accent
-                border.width: 1
+                readonly property bool whole: modelData.start === 0 && modelData.end === bar.timeline.duration
 
                 Rectangle {
-                    width: bar.handleW
+                    visible: !clip.whole
+                    width: 2
                     height: parent.height
-                    radius: Theme.radius
                     color: Theme.accent
                 }
                 Rectangle {
+                    visible: !clip.whole
                     x: parent.width - width
-                    width: bar.handleW
+                    width: 2
                     height: parent.height
-                    radius: Theme.radius
                     color: Theme.accent
                 }
                 Rectangle {
                     visible: bar.hovered === clip.index && clip.width > 48
                     x: parent.width - width - bar.handleW - 4
                     y: 4
-                    z: 2
+                    z: 3
                     width: 18
                     height: 18
-                    radius: 4
-                    color: removeArea.containsMouse ? Theme.ink : Theme.surface
-                    border.color: Theme.border
+                    radius: Theme.radius
+                    color: removeArea.containsMouse ? Theme.accent : Theme.field
                     Text {
                         anchors.centerIn: parent
                         text: "×"
                         font.pixelSize: 14
-                        color: removeArea.containsMouse ? "#FFFFFF" : Theme.text
+                        color: Theme.textBright
                     }
                     MouseArea {
                         id: removeArea
@@ -101,26 +233,158 @@ Item {
                 }
             }
         }
+    }
 
+    // Caption lane: click to jump, drag edges to retime or the body to move,
+    // double-click free space to add.
+    Item {
+        id: lane
+        visible: bar.laneH > 0
+        y: bar.rulerH + bar.waveH + 6
+        width: bar.width
+        height: bar.laneH
+        z: 1
+
+        Text {
+            anchors.centerIn: parent
+            visible: bar.captions !== null && bar.captions.count === 0
+            text: "Double-click here or press C to add a caption"
+            color: Theme.faint
+            font.family: Theme.sans
+            font.pixelSize: 11
+        }
+        MouseArea {
+            anchors.fill: parent
+            onDoubleClicked: mouse => {
+                const at = bar.msAt(mouse.x);
+                if (bar.captions.insertAt(at, bar.timeline.duration) >= 0) bar.seek(at);
+            }
+        }
+
+        Repeater {
+            model: bar.captions
+            delegate: Rectangle {
+                id: block
+                required property int index
+                required property real start
+                required property real end
+                required property string text
+                required property int speaker
+
+                readonly property bool on: bar.position >= start && bar.position < end
+                readonly property color ink: speaker > 0 ? Theme.speaker(Theme.speakerInk, speaker) : Theme.textDim
+                x: bar.xOf(start)
+                width: Math.max(2, bar.xOf(end) - x - 2)
+                height: lane.height
+                radius: 2
+                opacity: bar.timeline.clipAt(start) >= 0 || bar.timeline.clipAt(end - 1) >= 0 ? 1 : 0.35
+                color: on ? ink : speaker > 0 ? Theme.speaker(Theme.speakerBg, speaker) : Theme.field
+                border.color: on || drag.pressed ? Theme.textBright : "transparent"
+                border.width: 1
+                clip: true
+
+                Text {
+                    anchors.fill: parent
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 4
+                    visible: block.width > 18
+                    text: block.text === "" ? "…" : block.text
+                    elide: Text.ElideRight
+                    verticalAlignment: Text.AlignVCenter
+                    color: block.on ? "#1A1A1A" : block.ink
+                    font.family: Theme.sans
+                    font.pixelSize: 11
+                }
+                MouseArea {
+                    id: drag
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    // 0 moves the block, 1 drags its start, 2 its end.
+                    property int mode: 0
+                    property real pressX: 0
+                    property real fromStart: 0
+                    property real fromEnd: 0
+                    property bool moved: false
+
+                    // Tiny blocks only grow from the end, so they stay grabbable.
+                    function edgeAt(x) {
+                        if (block.width < 16) return 2;
+                        return x <= 6 ? 1 : x >= block.width - 6 ? 2 : 0;
+                    }
+                    cursorShape: pressed && mode === 0 ? Qt.ClosedHandCursor
+                                 : edgeAt(mouseX) !== 0 ? Qt.SizeHorCursor : Qt.OpenHandCursor
+
+                    onPressed: mouse => {
+                        mode = edgeAt(mouse.x);
+                        pressX = mapToItem(lane, mouse.x, 0).x;
+                        fromStart = block.start;
+                        fromEnd = block.end;
+                        moved = false;
+                    }
+                    onPositionChanged: mouse => {
+                        if (!pressed) return;
+                        // Lane coordinates: the block itself moves under the cursor.
+                        const dx = mapToItem(lane, mouse.x, 0).x - pressX;
+                        if (!moved && Math.abs(dx) < 3) return;
+                        moved = true;
+                        const dms = Math.round(dx / lane.width * bar.duration);
+                        const limit = bar.timeline.duration;
+                        if (mode === 0) bar.captions.shift(block.index, fromStart + dms, limit);
+                        else if (mode === 1) bar.captions.retime(block.index, fromStart + dms, block.end, limit);
+                        else bar.captions.retime(block.index, block.start, fromEnd + dms, limit);
+                        bar.seek(mode === 2 ? block.end - 1 : block.start);
+                    }
+                    onClicked: if (!moved) bar.seek(block.start)
+                }
+            }
+        }
+    }
+
+    // Playhead with its time label.
+    Item {
+        x: bar.xOf(bar.position)
+        z: 4
+        width: 0
+        height: bar.height + 4
         Rectangle {
-            x: bar.xOf(bar.position) - width / 2
-            z: 3
-            width: 2
-            height: track.height + 8
-            y: -4
-            color: Theme.ink
+            x: -0.75
+            y: 14
+            width: 1.5
+            height: parent.height - 14
+            color: Theme.accent
+        }
+        Rectangle {
+            id: headTag
+            // Centred on the line, but kept inside the timeline at the ends.
+            x: Math.max(-bar.xOf(bar.position), Math.min(-width / 2, bar.width - bar.xOf(bar.position) - width))
+            width: headLabel.implicitWidth + 10
+            height: headLabel.implicitHeight + 4
+            radius: 2
+            color: Theme.accent
+            Text {
+                id: headLabel
+                anchors.centerIn: parent
+                text: bar.fmt(bar.position)
+                color: Theme.textBright
+                font.family: Theme.mono
+                font.pixelSize: 10
+                font.weight: Font.Medium
+            }
         }
     }
 
     HoverHandler {
         id: hover
-        cursorShape: bar.handleAt(point.position.x) ? Qt.SizeHorCursor : Qt.ArrowCursor
-        onPointChanged: bar.hovered = hovered ? bar.timeline.clipAt(bar.msAt(point.position.x)) : -1
+        readonly property bool inTrack: point.position.y >= bar.rulerH && point.position.y < bar.rulerH + bar.waveH
+        cursorShape: inTrack && bar.handleAt(point.position.x) ? Qt.SizeHorCursor : Qt.ArrowCursor
+        onPointChanged: bar.hovered = hovered && inTrack ? bar.timeline.clipAt(bar.msAt(point.position.x)) : -1
         onHoveredChanged: if (!hovered) bar.hovered = -1
     }
 
+    // Ruler and waveform row: scrub, trim, split.
     MouseArea {
-        anchors.fill: parent
+        width: bar.width
+        height: bar.rulerH + bar.waveH
         property var grab: null
         property bool first: false
         // Playhead at press time; the live one follows the dragged edge.
@@ -141,7 +405,7 @@ Item {
         }
 
         onPressed: mouse => {
-            grab = bar.handleAt(mouse.x);
+            grab = mouse.y >= bar.rulerH ? bar.handleAt(mouse.x) : null;
             first = true;
             snapMs = bar.position;
             if (!grab) dragTo(mouse.x);

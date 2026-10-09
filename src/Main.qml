@@ -1,3 +1,4 @@
+import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
@@ -10,15 +11,29 @@ ApplicationWindow {
     required property url initialFile
     readonly property bool loaded: player.source.toString() !== ""
 
-    width: 1280
-    height: 800
-    minimumWidth: 640
-    minimumHeight: 420
+    width: 1320
+    height: 860
+    minimumWidth: 1000
+    minimumHeight: 640
     visible: true
+    // Frameless: TitleBar draws the window controls, as in the design.
+    flags: Qt.Window | Qt.FramelessWindowHint
     title: loaded ? fileName(player.source) + " - pbsub" : "pbsub"
     color: Theme.canvas
     font.family: Theme.sans
-    font.pixelSize: 14
+    font.pixelSize: 13
+    // Dark defaults for anything not styled by hand (dialogs, popups).
+    palette.window: Theme.canvas
+    palette.windowText: Theme.text
+    palette.text: Theme.text
+    palette.base: Theme.field
+    palette.button: Theme.field
+    palette.buttonText: Theme.text
+    palette.highlight: Theme.accent
+    palette.highlightedText: Theme.textBright
+    palette.placeholderText: Theme.muted
+    palette.mid: Theme.field
+    palette.dark: Theme.divider
 
     function fileName(u) {
         const s = decodeURIComponent(u.toString());
@@ -63,7 +78,12 @@ ApplicationWindow {
     MediaPlayer {
         id: player
         videoOutput: video
-        audioOutput: AudioOutput {}
+        // Slider position is perceptual; the output wants linear gain. A cubic
+        // curve is the usual fit (QtAudio.convertVolume isn't exposed to QML).
+        audioOutput: AudioOutput {
+            volume: Math.pow(prefs.volume, 3)
+            muted: prefs.muted
+        }
         onErrorOccurred: (error, message) => errorBar.text = message
         onDurationChanged: timeline.duration = duration
         // ponytail: skips cuts at position-update granularity, so a frame or two
@@ -76,8 +96,8 @@ ApplicationWindow {
         }
     }
 
-    Timeline { id: timeline }
-    Transcriber { id: transcriber }
+    Timeline { id: timeline; objectName: "timeline" }
+    Transcriber { id: transcriber; objectName: "transcriber" }
 
     FileDialog {
         id: openDialog
@@ -105,7 +125,22 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+Right"; enabled: win.loaded; onActivated: win.seekBy(200) }
     Shortcut { sequence: "["; enabled: win.loaded; onActivated: player.position = timeline.edgeBefore(player.position) }
     Shortcut { sequence: "]"; enabled: win.loaded; onActivated: player.position = timeline.edgeAfter(player.position) }
+    Settings {
+        id: prefs
+        category: "player"
+        property real volume: 1.0
+        property bool muted: false
+    }
+    function nudgeVolume(by) {
+        prefs.volume = Math.min(1, Math.max(0, prefs.volume + by));
+        prefs.muted = false;
+    }
+
+    Shortcut { sequence: "M"; onActivated: prefs.muted = !prefs.muted }
+    Shortcut { sequence: "Up"; onActivated: win.nudgeVolume(0.05) }
+    Shortcut { sequence: "Down"; onActivated: win.nudgeVolume(-0.05) }
     Shortcut { sequence: "S"; enabled: win.loaded; onActivated: timeline.split(player.position) }
+    Shortcut { sequence: "C"; enabled: win.loaded; onActivated: transcriber.captions.insertAt(player.position, player.duration) }
     Shortcut { sequences: ["X", StandardKey.Delete]; enabled: win.loaded; onActivated: win.removeOrRestore() }
     Shortcut { sequence: "I"; enabled: win.loaded; onActivated: win.trimToPlayhead(true) }
     Shortcut { sequence: "O"; enabled: win.loaded; onActivated: win.trimToPlayhead(false) }
@@ -114,103 +149,298 @@ ApplicationWindow {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: Theme.gap
-        spacing: Theme.gap
+        spacing: 0
 
-        RowLayout {
-            spacing: Theme.gap
+        TitleBar {
             Layout.fillWidth: true
-
-            Label {
-                text: win.loaded ? win.fileName(player.source) : "No video open"
-                color: win.loaded ? Theme.text : Theme.muted
-                font.pixelSize: 15
-                font.weight: Font.DemiBold
-                elide: Text.ElideMiddle
-                Layout.fillWidth: true
-            }
-            Select {
-                id: trackBox
-                visible: player.audioTracks.length > 1
-                model: player.audioTracks.map((t, i) => {
-                    const title = t.stringValue(MediaMetaData.Title);
-                    return "Audio " + (i + 1) + (title ? ": " + title : "");
-                })
-                currentIndex: player.activeAudioTrack
-                onActivated: index => player.activeAudioTrack = index
-                Layout.preferredWidth: 160
-            }
-            Btn { text: "Open"; onClicked: openDialog.open() }
-            Btn { text: "Export"; primary: true; enabled: win.loaded; onClicked: exportDialog.open() }
+            window: win
+            fileName: win.loaded ? win.fileName(player.source) : ""
+            canUndo: timeline.canUndo
+            canRedo: timeline.canRedo
+            canExport: win.loaded
+            onUndo: timeline.undo()
+            onRedo: timeline.redo()
+            onOpenFile: openDialog.open()
+            onExportFile: exportDialog.open()
         }
 
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: Theme.gap
+            spacing: 0
 
-            Rectangle {
+            ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                radius: Theme.radius
-                color: Theme.stage
-                clip: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                Layout.topMargin: 16
+                spacing: 0
 
-                VideoOutput {
-                    id: video
-                    anchors.fill: parent
-                }
-                Label {
-                    id: overlay
-                    readonly property rect area: video.contentRect
-                    readonly property string line: transcriber.captions.revision >= 0
-                                                   ? transcriber.captions.textAt(player.position) : ""
-                    readonly property int speaker: transcriber.captions.revision >= 0
-                                                   ? transcriber.captions.speakerAt(player.position) : 0
-                    function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
-                    textFormat: Text.StyledText
-                    text: line === "" ? "" : speaker > 0
-                          ? "<font color=\"" + Theme.speaker(Theme.speakerOnDark, speaker) + "\">"
-                            + esc(transcriber.captions.speakers[speaker - 1] || "") + "</font> " + esc(line)
-                          : esc(line)
-                    visible: line !== ""
-                    width: Math.min(implicitWidth, area.width * 0.9)
-                    x: area.x + (area.width - width) / 2
-                    y: area.y + area.height * 0.94 - height
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    color: "#FFFFFF"
-                    font.pixelSize: Math.max(14, area.height * 0.045)
-                    font.weight: Font.DemiBold
-                    padding: font.pixelSize * 0.3
-                    background: Rectangle { color: "#B3000000"; radius: 4 }
-                }
-                Column {
-                    anchors.centerIn: parent
-                    spacing: 6
-                    visible: !win.loaded
-                    Label {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: "Drop a video here"
-                        color: "#EDEDEB"
-                        font.pixelSize: 18
+                // Viewer: diagonal stripes behind the letterboxed video.
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: 2
+                    color: Theme.stripeA
+                    clip: true
+
+                    Canvas {
+                        anchors.fill: parent
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        onPaint: {
+                            const g = getContext("2d");
+                            g.fillStyle = Theme.stripeA;
+                            g.fillRect(0, 0, width, height);
+                            g.fillStyle = Theme.stripeB;
+                            // 135deg stripes, 10px each (14.14px along the axes).
+                            const step = 20 * Math.SQRT2, band = 10 * Math.SQRT2;
+                            for (let x = -height; x < width + height; x += step) {
+                                g.beginPath();
+                                g.moveTo(x, 0);
+                                g.lineTo(x + band, 0);
+                                g.lineTo(x + band - height, height);
+                                g.lineTo(x - height, height);
+                                g.closePath();
+                                g.fill();
+                            }
+                        }
                     }
-                    Label {
+                    VideoOutput {
+                        id: video
+                        anchors.fill: parent
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        visible: !win.loaded
+                        text: "DROP A VIDEO HERE  ·  CTRL+O"
+                        color: Theme.frameLabel
+                        font.family: Theme.mono
+                        font.pixelSize: 11
+                        font.letterSpacing: 0.44
+                    }
+                    Rectangle {
+                        id: overlay
+                        readonly property rect area: video.contentRect.width > 0 ? video.contentRect
+                                                     : Qt.rect(0, 0, parent.width, parent.height)
+                        readonly property string line: transcriber.captions.revision >= 0
+                                                       ? transcriber.captions.textAt(player.position) : ""
+                        readonly property int speaker: transcriber.captions.revision >= 0
+                                                       ? transcriber.captions.speakerAt(player.position) : 0
+                        function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+                        visible: line !== ""
+                        width: Math.min(overlayText.implicitWidth, area.width - 80) + 32
+                        height: overlayText.implicitHeight + 16
+                        x: area.x + (area.width - width) / 2
+                        y: area.y + area.height * 0.93 - height
+                        radius: 3
+                        color: "#B8000000"
+                        Text {
+                            id: overlayText
+                            anchors.centerIn: parent
+                            width: Math.min(implicitWidth, overlay.area.width - 80)
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            textFormat: Text.StyledText
+                            color: Theme.textBright
+                            font.family: Theme.sans
+                            // 24 px on the design's ~600 px tall frame.
+                            font.pixelSize: Math.max(14, overlay.area.height * 0.04)
+                            font.weight: Font.DemiBold
+                            text: overlay.line === "" ? "" : overlay.speaker > 0
+                                  ? "<font color=\"" + Theme.speaker(Theme.speakerInk, overlay.speaker) + "\">"
+                                    + overlay.esc(transcriber.captions.speakers[overlay.speaker - 1] || "")
+                                    + "</font>&nbsp;&nbsp;" + overlay.esc(overlay.line)
+                                  : overlay.esc(overlay.line)
+                        }
+                    }
+                    Text {
+                        id: errorBar
+                        visible: text !== ""
+                        anchors.top: parent.top
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: "or press Ctrl+O"
-                        color: Theme.muted
+                        anchors.topMargin: 12
+                        width: Math.min(implicitWidth, parent.width - 32)
+                        padding: 8
+                        wrapMode: Text.Wrap
+                        color: Theme.errorText
                         font.family: Theme.mono
                         font.pixelSize: 12
+                        Rectangle {
+                            z: -1
+                            anchors.fill: parent
+                            radius: Theme.radius
+                            color: Theme.errorBg
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: win.loaded
+                        onClicked: win.togglePlay()
+                    }
+                    DropArea {
+                        anchors.fill: parent
+                        onDropped: drop => { if (drop.hasUrls) win.open(drop.urls[0]); }
                     }
                 }
-                MouseArea {
-                    anchors.fill: parent
+
+                // Transport: time | -5s play +5s | track, volume, kept length.
+                Item {
+                    Layout.fillWidth: true
+                    implicitHeight: 56
                     enabled: win.loaded
-                    onClicked: win.togglePlay()
-                }
-                DropArea {
-                    anchors.fill: parent
-                    onDropped: drop => { if (drop.hasUrls) win.open(drop.urls[0]); }
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6
+                        Text {
+                            text: win.fmt(player.position)
+                            color: Theme.text
+                            font.family: Theme.mono
+                            font.pixelSize: 12
+                        }
+                        Text {
+                            text: "/ " + win.fmt(player.duration)
+                            color: Theme.faint
+                            font.family: Theme.mono
+                            font.pixelSize: 12
+                        }
+                    }
+
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Btn {
+                            kind: "ghost"
+                            mono: true
+                            text: "−5s"
+                            implicitHeight: 32
+                            anchors.verticalCenter: parent.verticalCenter
+                            onClicked: win.seekBy(-5000)
+                        }
+                        Rectangle {
+                            width: 38
+                            height: 38
+                            radius: Theme.radius
+                            color: playArea.containsMouse ? Theme.accentHover : Theme.accent
+                            Canvas {
+                                id: playIcon
+                                anchors.fill: parent
+                                property bool playing: player.playing
+                                onPlayingChanged: requestPaint()
+                                onPaint: {
+                                    const g = getContext("2d");
+                                    g.clearRect(0, 0, width, height);
+                                    g.fillStyle = "#FFFFFF";
+                                    if (playing) {
+                                        g.fillRect(13, 12.5, 4, 13);
+                                        g.fillRect(21, 12.5, 4, 13);
+                                    } else {
+                                        g.beginPath();
+                                        g.moveTo(15, 12);
+                                        g.lineTo(27, 19);
+                                        g.lineTo(15, 26);
+                                        g.closePath();
+                                        g.fill();
+                                    }
+                                }
+                            }
+                            MouseArea {
+                                id: playArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: win.togglePlay()
+                            }
+                        }
+                        Btn {
+                            kind: "ghost"
+                            mono: true
+                            text: "+5s"
+                            implicitHeight: 32
+                            anchors.verticalCenter: parent.verticalCenter
+                            onClicked: win.seekBy(5000)
+                        }
+                    }
+
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 10
+                        Select {
+                            id: trackBox
+                            visible: player.audioTracks.length > 1
+                            width: 104
+                            implicitHeight: 28
+                            anchors.verticalCenter: parent.verticalCenter
+                            model: player.audioTracks.map((t, i) => {
+                                const title = t.stringValue(MediaMetaData.Title);
+                                return title ? title : "Audio " + (i + 1);
+                            })
+                            currentIndex: player.activeAudioTrack
+                            onActivated: index => player.activeAudioTrack = index
+                        }
+                        Btn {
+                            kind: "ghost"
+                            mono: true
+                            text: prefs.muted ? "Muted" : "Vol"
+                            anchors.verticalCenter: parent.verticalCenter
+                            onClicked: prefs.muted = !prefs.muted
+                        }
+                        Slider {
+                            id: volume
+                            width: 84
+                            anchors.verticalCenter: parent.verticalCenter
+                            focusPolicy: Qt.NoFocus
+                            from: 0
+                            to: 1
+                            value: prefs.volume
+                            opacity: prefs.muted ? 0.4 : 1
+                            onMoved: {
+                                prefs.volume = value;
+                                prefs.muted = false;
+                            }
+                            background: Rectangle {
+                                x: volume.leftPadding
+                                y: volume.topPadding + volume.availableHeight / 2 - height / 2
+                                width: volume.availableWidth
+                                height: 3
+                                radius: 1.5
+                                color: Theme.field
+                                Rectangle {
+                                    width: volume.visualPosition * parent.width
+                                    height: parent.height
+                                    radius: 1.5
+                                    color: Theme.accent
+                                }
+                            }
+                            handle: Rectangle {
+                                x: volume.leftPadding + volume.visualPosition * (volume.availableWidth - width)
+                                y: volume.topPadding + volume.availableHeight / 2 - height / 2
+                                width: 10
+                                height: 10
+                                radius: 5
+                                color: Theme.textBright
+                            }
+                        }
+                        Row {
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6
+                            Text {
+                                text: "Keeping"
+                                color: Theme.muted
+                                font.family: Theme.mono
+                                font.pixelSize: 12
+                            }
+                            Text {
+                                text: win.fmt(timeline.keptDuration)
+                                color: Theme.textDim
+                                font.family: Theme.mono
+                                font.pixelSize: 12
+                            }
+                        }
+                    }
                 }
             }
 
@@ -222,53 +452,48 @@ ApplicationWindow {
                 source: player.source
                 trackCount: player.audioTracks.length
                 position: player.position
+                duration: player.duration
                 onSeek: ms => player.position = ms
             }
         }
 
-        TimelineBar {
+        // Timeline across the full width.
+        Rectangle {
             Layout.fillWidth: true
-            enabled: win.loaded
-            timeline: timeline
-            position: player.position
-            onSeek: ms => player.position = ms
-        }
+            implicitHeight: timelineBar.implicitHeight + 22
+            color: Theme.timelineBg
+            Rectangle { width: parent.width; height: 1; color: Theme.divider }
 
-        RowLayout {
-            spacing: Theme.gap
-            Layout.fillWidth: true
-            enabled: win.loaded
-
-            Btn {
-                text: player.playing ? "Pause" : "Play"
-                Layout.preferredWidth: 72
-                onClicked: win.togglePlay()
+            TimelineBar {
+                id: timelineBar
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                anchors.topMargin: 8
+                anchors.bottomMargin: 14
+                enabled: win.loaded
+                timeline: timeline
+                position: player.position
+                source: player.source
+                audioTrack: player.activeAudioTrack
+                captions: transcriber.captions
+                onSeek: ms => player.position = ms
             }
-            Label {
-                text: win.fmt(player.position) + " / " + win.fmt(player.duration)
-                color: Theme.muted
-                font.family: Theme.mono
-                font.pixelSize: 12
-            }
-            Item { Layout.fillWidth: true }
-            Label {
-                text: "Keeping " + win.fmt(timeline.keptDuration)
-                color: Theme.muted
-                font.family: Theme.mono
-                font.pixelSize: 12
-            }
-            Btn { text: "Undo"; enabled: timeline.canUndo; onClicked: timeline.undo() }
-            Btn { text: "Redo"; enabled: timeline.canRedo; onClicked: timeline.redo() }
-        }
-
-        Label {
-            id: errorBar
-            visible: text !== ""
-            Layout.fillWidth: true
-            padding: 8
-            color: Theme.errorText
-            wrapMode: Text.Wrap
-            background: Rectangle { color: Theme.errorBg; radius: Theme.radius }
         }
     }
+
+    // Resize grips along the edges of the frameless window.
+    component Grip: MouseArea {
+        required property int edges
+        hoverEnabled: true
+        onPressed: win.startSystemResize(edges)
+    }
+    Grip { edges: Qt.LeftEdge; anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 5; cursorShape: Qt.SizeHorCursor }
+    Grip { edges: Qt.RightEdge; anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 5; cursorShape: Qt.SizeHorCursor }
+    Grip { edges: Qt.TopEdge; anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right; height: 4; cursorShape: Qt.SizeVerCursor }
+    Grip { edges: Qt.BottomEdge; anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right; height: 5; cursorShape: Qt.SizeVerCursor }
+    Grip { edges: Qt.LeftEdge | Qt.TopEdge; anchors.left: parent.left; anchors.top: parent.top; width: 8; height: 8; cursorShape: Qt.SizeFDiagCursor }
+    Grip { edges: Qt.RightEdge | Qt.BottomEdge; anchors.right: parent.right; anchors.bottom: parent.bottom; width: 10; height: 10; cursorShape: Qt.SizeFDiagCursor }
+    Grip { edges: Qt.RightEdge | Qt.TopEdge; anchors.right: parent.right; anchors.top: parent.top; width: 8; height: 8; cursorShape: Qt.SizeBDiagCursor }
+    Grip { edges: Qt.LeftEdge | Qt.BottomEdge; anchors.left: parent.left; anchors.bottom: parent.bottom; width: 10; height: 10; cursorShape: Qt.SizeBDiagCursor }
 }

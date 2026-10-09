@@ -54,12 +54,21 @@ class CaptionList : public QAbstractListModel {
   Q_INVOKABLE void renameSpeaker(int speaker, const QString& name);
   // Moves a caption to the next speaker, wrapping back to the first.
   Q_INVOKABLE void cycleSpeaker(int row);
+  // Timing edits from the timeline; limit is the media length in ms. Each
+  // clamps against the neighbours and returns whether anything changed.
+  Q_INVOKABLE bool retime(int row, qint64 start, qint64 end, qint64 limit);
+  Q_INVOKABLE bool shift(int row, qint64 start, qint64 limit);
+  // New empty caption at ms; its row, or -1 when there's no room there.
+  Q_INVOKABLE int insertAt(qint64 ms, qint64 limit);
 
  signals:
   void edited();
+  // A caption was added at row, ready for its text.
+  void inserted(int row);
 
  private:
   void Bump();
+  void TimesChanged(int row);
 
   std::vector<pbsub::Caption> items_;
   QStringList names_;

@@ -5,7 +5,7 @@ import Pbsub
 Item {
     id: root
     width: 1000
-    height: 80
+    height: 260
 
     property real pos: 0
 
@@ -13,9 +13,20 @@ Item {
     TimelineBar {
         id: bar
         width: 1000
-        height: 64
         timeline: tl
         position: root.pos
+        onSeek: ms => root.pos = ms
+    }
+
+    // Same bar with a caption lane (lane row spans y 96..126 inside it).
+    Transcriber { id: tr }
+    TimelineBar {
+        id: withLane
+        y: 120
+        width: 1000
+        timeline: tl
+        position: root.pos
+        captions: tr.captions
         onSeek: ms => root.pos = ms
     }
 
@@ -27,24 +38,55 @@ Item {
             tl.duration = 0;
             tl.duration = 10000;
             root.pos = 0;
+            tr.captions.clear();
+        }
+
+        function test_laneAddsAndRetimesCaptions() {
+            const laneY = 111;
+            mouseDoubleClickSequence(withLane, 200, laneY);
+            compare(tr.captions.count, 1);
+            compare(tr.captions.textAt(2500), "");
+            compare(tr.captions.indexAt(3999), 0);  // 2 s long by default
+
+            // Drag the end edge from 4 s to 5 s.
+            mousePress(withLane, 397, laneY);
+            mouseMove(withLane, 450, laneY);
+            mouseMove(withLane, 497, laneY);
+            mouseRelease(withLane, 497, laneY);
+            compare(tr.captions.indexAt(4999), 0);
+            compare(tr.captions.indexAt(5000), -1);
+
+            // Drag the body 1 s later: same length, new place.
+            mousePress(withLane, 300, laneY);
+            mouseMove(withLane, 350, laneY);
+            mouseMove(withLane, 400, laneY);
+            mouseRelease(withLane, 400, laneY);
+            compare(tr.captions.indexAt(2999), -1);
+            compare(tr.captions.indexAt(3000), 0);
+            compare(tr.captions.indexAt(5999), 0);
+
+            // A plain click jumps to the caption.
+            root.pos = 0;
+            mouseClick(withLane, 450, laneY);
+            compare(root.pos, 3000);
         }
 
         function test_clickSeeks() {
-            mouseClick(bar, 500, 30);
+            mouseClick(bar, 500, 50);
             compare(root.pos, 5000);
         }
 
         function test_doubleClickSplits() {
-            mouseDoubleClickSequence(bar, 300, 30);
+            mouseDoubleClickSequence(bar, 300, 50);
             compare(tl.clips.length, 2);
             compare(tl.clips[0].end, 3000);
         }
 
         function test_dragHandleTrimsInOneUndoStep() {
-            mousePress(bar, 996, 30);
-            mouseMove(bar, 900, 30);
-            mouseMove(bar, 800, 30);
-            mouseRelease(bar, 800, 30);
+            mousePress(bar, 996, 50);
+            mouseMove(bar, 900, 50);
+            mouseMove(bar, 800, 50);
+            mouseRelease(bar, 800, 50);
             compare(tl.clips[0].end, 8000);
             compare(root.pos, 7999);  // playhead follows the edge
             verify(tl.undo());
@@ -54,9 +96,9 @@ Item {
 
         function test_dragSnapsToPlayhead() {
             root.pos = 6000;
-            mousePress(bar, 996, 30);
-            mouseMove(bar, 604, 30);
-            mouseRelease(bar, 604, 30);
+            mousePress(bar, 996, 50);
+            mouseMove(bar, 604, 50);
+            mouseRelease(bar, 604, 50);
             compare(tl.clips[0].end, 6000);
         }
 
@@ -64,13 +106,13 @@ Item {
             tl.split(3000);
             tl.split(6000);
             tl.remove(1);
-            mouseDoubleClickSequence(bar, 450, 30);
+            mouseDoubleClickSequence(bar, 450, 50);
             compare(tl.clips.length, 1);
         }
 
         function test_doubleClickSeamJoins() {
             tl.split(5000);
-            mouseDoubleClickSequence(bar, 500, 30);
+            mouseDoubleClickSequence(bar, 500, 50);
             compare(tl.clips.length, 1);
         }
     }

@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <format>
+#include <utility>
 
 namespace pbsub {
 namespace {
@@ -148,6 +150,58 @@ std::vector<Caption> WithSpeakerNames(const std::vector<Caption>& captions,
     }
   }
   return out;
+}
+
+namespace {
+
+// Where caption i may sit. Tolerates captions that already overlap.
+std::pair<Ms, Ms> Room(const std::vector<Caption>& c, std::size_t i, Ms limit) {
+  const Caption& cur = c.at(i);
+  const Ms lo = i > 0 ? std::min(c.at(i - 1).end, cur.start) : 0;
+  Ms hi = limit > 0 ? std::max(limit, cur.end) : INT64_MAX;
+  if (i + 1 < c.size()) hi = std::max(c.at(i + 1).start, cur.end);
+  return {lo, hi};
+}
+
+}  // namespace
+
+bool RetimeCaption(std::vector<Caption>& captions, std::size_t i, Ms start,
+                   Ms end, Ms limit) {
+  if (i >= captions.size()) return false;
+  const auto [lo, hi] = Room(captions, i, limit);
+  if (hi - lo < kMinCaption) return false;
+  start = std::clamp(start, lo, std::min(end, hi) - kMinCaption);
+  end = std::clamp(end, start + kMinCaption, hi);
+  Caption& c = captions.at(i);
+  if (c.start == start && c.end == end) return false;
+  c.start = start;
+  c.end = end;
+  return true;
+}
+
+bool MoveCaption(std::vector<Caption>& captions, std::size_t i, Ms start,
+                 Ms limit) {
+  if (i >= captions.size()) return false;
+  const auto [lo, hi] = Room(captions, i, limit);
+  Caption& c = captions.at(i);
+  const Ms length = c.end - c.start;
+  start = std::clamp(start, lo, std::max(lo, hi - length));
+  if (start == c.start) return false;
+  c.start = start;
+  c.end = start + length;
+  return true;
+}
+
+std::optional<std::size_t> InsertCaption(std::vector<Caption>& captions, Ms at,
+                                         Ms limit, Ms length) {
+  if (at < 0 || CaptionAt(captions, at) >= 0) return std::nullopt;
+  const auto next = std::ranges::upper_bound(captions, at, {}, &Caption::start);
+  Ms end = at + length;
+  if (next != captions.end()) end = std::min(end, next->start);
+  if (limit > 0) end = std::min(end, limit);
+  if (end - at < kMinCaption) return std::nullopt;
+  const auto it = captions.insert(next, {.start = at, .end = end, .text = {}});
+  return static_cast<std::size_t>(it - captions.begin());
 }
 
 int CaptionAt(const std::vector<Caption>& captions, Ms t) {

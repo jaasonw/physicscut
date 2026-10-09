@@ -30,6 +30,7 @@ std::vector<pbsub::Caption> OutputCaptions(
     bool names) {
   if (captions == nullptr) return {};
   auto out = pbsub::Remap(captions->items(), out_clips);
+  std::erase_if(out, [](const pbsub::Caption& c) { return c.text.empty(); });
   return names ? pbsub::WithSpeakerNames(out, captions->speakerNames()) : out;
 }
 

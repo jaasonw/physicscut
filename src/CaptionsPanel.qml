@@ -6,7 +6,8 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import Pbsub
 
-// Model / track / language pickers, transcribe button, editable caption list.
+// Model / track / language pickers, speaker toggle and names, transcribe and
+// add buttons, then the caption list (click to jump, double-click to edit).
 Rectangle {
     id: panel
 
@@ -14,6 +15,7 @@ Rectangle {
     required property url source
     required property int trackCount
     required property real position
+    property real duration: 0
     signal seek(real ms)
 
     readonly property var model: modelBox.currentIndex >= 0 ? transcriber.models[modelBox.currentIndex] ?? null : null
@@ -39,10 +41,10 @@ Rectangle {
                           transcriber.canDiarize && speakersBox.checked);
     }
 
-    color: Theme.surface
-    radius: 8
-    border.color: Theme.border
+    color: Theme.panel
     implicitWidth: 340
+
+    Rectangle { width: 1; height: parent.height; color: Theme.divider }
 
     Settings {
         id: prefs
@@ -62,143 +64,217 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 16
-        spacing: 10
+        anchors.leftMargin: 1
+        spacing: 0
 
-        Label {
-            text: "Captions"
-            color: Theme.text
-            font.pixelSize: 15
-            font.weight: Font.DemiBold
-        }
-
-        RowLayout {
+        // Controls.
+        ColumnLayout {
             Layout.fillWidth: true
-            spacing: 8
-            Select {
-                id: modelBox
+            Layout.margins: 16
+            Layout.bottomMargin: 14
+            spacing: 12
+
+            RowLayout {
                 Layout.fillWidth: true
-                visible: panel.transcriber.models.length > 0
-                enabled: !panel.transcriber.busy
-                model: panel.transcriber.models.map(m => m.name + "  ·  " + m.engine)
-                onActivated: index => prefs.model = panel.transcriber.models[index].path
-                Component.onCompleted: {
-                    const i = panel.transcriber.models.findIndex(m => m.path === prefs.model);
-                    currentIndex = i >= 0 ? i : 0;
-                }
-            }
-            Btn {
-                text: "Folder"
-                enabled: !panel.transcriber.busy
-                onClicked: folderDialog.open()
-                Layout.fillWidth: panel.transcriber.models.length === 0
-            }
-        }
-        Label {
-            visible: panel.transcriber.models.length === 0
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            color: Theme.muted
-            text: "No speech models found in " + panel.transcriber.modelsDir + ". Add Whisper or Parakeet GGML files (.bin) there."
-        }
-
-        Select {
-            id: trackBox
-            Layout.fillWidth: true
-            visible: panel.trackCount > 1
-            enabled: !panel.transcriber.busy
-            model: ["All tracks mixed"].concat(Array.from({ length: panel.trackCount }, (_, i) => "Audio " + (i + 1)))
-            currentIndex: Math.min(prefs.track + 1, panel.trackCount)
-            onActivated: index => prefs.track = index - 1
-        }
-
-        Select {
-            id: langBox
-            Layout.fillWidth: true
-            visible: panel.whisper
-            enabled: !panel.transcriber.busy
-            model: panel.languages.map(l => l[1])
-            currentIndex: Math.max(0, panel.languages.findIndex(l => l[0] === prefs.language))
-            onActivated: index => prefs.language = panel.languages[index][0]
-        }
-
-        Check {
-            id: translate
-            visible: panel.whisper
-            enabled: !panel.transcriber.busy
-            text: "Translate to English"
-            checked: prefs.translate
-            onToggled: prefs.translate = checked
-        }
-
-        Check {
-            id: speakersBox
-            visible: panel.transcriber.canDiarize
-            enabled: !panel.transcriber.busy
-            text: "Tell speakers apart"
-            checked: prefs.diarize
-            onToggled: prefs.diarize = checked
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-            Btn {
-                text: panel.transcriber.busy ? "Cancel" : "Transcribe"
-                primary: !panel.transcriber.busy
-                enabled: panel.transcriber.busy || (panel.model !== null && panel.source.toString() !== "")
-                onClicked: panel.transcriber.busy ? panel.transcriber.cancel() : panel.transcribe()
-            }
-            Label {
-                Layout.fillWidth: true
-                elide: Text.ElideRight
-                color: Theme.muted
-                font.family: Theme.mono
-                font.pixelSize: 12
-                text: panel.transcriber.status + (panel.transcriber.busy && panel.transcriber.progress > 0
-                      ? " " + Math.round(panel.transcriber.progress * 100) + "%" : "")
-            }
-        }
-
-        Label {
-            visible: panel.transcriber.error !== ""
-            Layout.fillWidth: true
-            text: panel.transcriber.error
-            wrapMode: Text.Wrap
-            color: Theme.errorText
-            font.pixelSize: 12
-            padding: 8
-            background: Rectangle { color: Theme.errorBg; radius: Theme.radius }
-        }
-
-        // Rename speakers; names flow into the list, overlay and export.
-        Repeater {
-            model: panel.transcriber.captions.speakers
-            delegate: RowLayout {
-                id: speakerRow
-                required property string modelData
-                required property int index
-                Layout.fillWidth: true
-                spacing: 8
-                Rectangle {
-                    implicitWidth: 10
-                    implicitHeight: 10
-                    radius: 5
-                    color: Theme.speaker(Theme.speakerInk, speakerRow.index + 1)
-                }
-                TextField {
+                Text {
+                    text: "Captions"
+                    color: Theme.text
+                    font.family: Theme.sans
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
                     Layout.fillWidth: true
-                    text: speakerRow.modelData
-                    placeholderText: "Speaker " + (speakerRow.index + 1)
-                    font.pixelSize: 13
-                    selectByMouse: true
-                    onEditingFinished: panel.transcriber.captions.renameSpeaker(speakerRow.index + 1, text)
-                    background: Rectangle {
-                        implicitHeight: 30
-                        radius: Theme.radius
-                        color: Theme.surface
-                        border.color: Theme.border
+                }
+                Text {
+                    text: panel.transcriber.captions.count + " lines"
+                    color: Theme.muted
+                    font.family: Theme.mono
+                    font.pixelSize: 11
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Select {
+                    id: modelBox
+                    Layout.fillWidth: true
+                    visible: panel.transcriber.models.length > 0
+                    enabled: !panel.transcriber.busy
+                    model: panel.transcriber.models.map(m => m.name + " · " + m.engine.toLowerCase())
+                    onActivated: index => prefs.model = panel.transcriber.models[index].path
+                    Component.onCompleted: {
+                        const i = panel.transcriber.models.findIndex(m => m.path === prefs.model);
+                        currentIndex = i >= 0 ? i : 0;
                     }
+                }
+                Text {
+                    visible: panel.transcriber.models.length === 0
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: Theme.muted
+                    font.family: Theme.sans
+                    font.pixelSize: 12
+                    text: "No speech models in " + panel.transcriber.modelsDir
+                }
+                Btn {
+                    kind: "field"
+                    text: "Models…"
+                    implicitHeight: 32
+                    font.pixelSize: 12
+                    enabled: !panel.transcriber.busy
+                    onClicked: folderDialog.open()
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                visible: trackBox.visible || langBox.visible
+                Select {
+                    id: trackBox
+                    Layout.fillWidth: true
+                    visible: panel.trackCount > 1
+                    enabled: !panel.transcriber.busy
+                    model: ["All tracks mixed"].concat(Array.from({ length: panel.trackCount }, (_, i) => "Audio " + (i + 1)))
+                    currentIndex: Math.min(prefs.track + 1, panel.trackCount)
+                    onActivated: index => prefs.track = index - 1
+                }
+                Select {
+                    id: langBox
+                    Layout.fillWidth: true
+                    visible: panel.whisper
+                    enabled: !panel.transcriber.busy
+                    model: panel.languages.map(l => l[1])
+                    currentIndex: Math.max(0, panel.languages.findIndex(l => l[0] === prefs.language))
+                    onActivated: index => prefs.language = panel.languages[index][0]
+                }
+            }
+
+            Check {
+                id: translate
+                visible: panel.whisper
+                enabled: !panel.transcriber.busy
+                text: "Translate to English"
+                checked: prefs.translate
+                onToggled: prefs.translate = checked
+            }
+
+            Toggle {
+                id: speakersBox
+                Layout.fillWidth: true
+                visible: panel.transcriber.canDiarize
+                enabled: !panel.transcriber.busy
+                text: "Tell speakers apart"
+                checked: prefs.diarize
+                onToggled: prefs.diarize = checked
+            }
+
+            // Speaker names, editable in place.
+            Flow {
+                Layout.fillWidth: true
+                Layout.topMargin: -4
+                spacing: 6
+                visible: panel.transcriber.captions.speakers.length > 0
+                Repeater {
+                    model: panel.transcriber.captions.speakers
+                    delegate: Rectangle {
+                        id: chip
+                        required property string modelData
+                        required property int index
+                        width: chipRow.implicitWidth + 19
+                        height: 26
+                        radius: Theme.radius
+                        color: chipHover.hovered ? Theme.fieldHover : Theme.field
+                        HoverHandler { id: chipHover }
+                        Row {
+                            id: chipRow
+                            x: 9
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 7
+                                height: 7
+                                radius: 2
+                                color: Theme.speaker(Theme.speakerInk, chip.index + 1)
+                            }
+                            TextInput {
+                                width: Math.min(Math.max(20, contentWidth), 110)
+                                text: chip.modelData
+                                color: Theme.text
+                                font.family: Theme.sans
+                                font.pixelSize: 12
+                                selectByMouse: true
+                                clip: true
+                                onEditingFinished: panel.transcriber.captions.renameSpeaker(chip.index + 1, text)
+                                Text {
+                                    visible: parent.text === ""
+                                    text: "Speaker " + (chip.index + 1)
+                                    color: Theme.muted
+                                    font: parent.font
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Btn {
+                    Layout.fillWidth: true
+                    implicitHeight: 32
+                    primary: !panel.transcriber.busy
+                    text: panel.transcriber.busy ? "Cancel" : "Transcribe"
+                    enabled: panel.transcriber.busy || (panel.model !== null && panel.source.toString() !== "")
+                    onClicked: panel.transcriber.busy ? panel.transcriber.cancel() : panel.transcribe()
+                }
+                Btn {
+                    Layout.fillWidth: true
+                    implicitHeight: 32
+                    text: "Add caption"
+                    enabled: !panel.transcriber.busy && panel.source.toString() !== ""
+                    onClicked: panel.transcriber.captions.insertAt(panel.position, panel.duration)
+                }
+            }
+
+            // Progress and status, only while there's something to say.
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                visible: panel.transcriber.busy || panel.transcriber.status !== "" || panel.transcriber.error !== ""
+                Text {
+                    Layout.fillWidth: true
+                    visible: panel.transcriber.status !== ""
+                    elide: Text.ElideRight
+                    color: Theme.muted
+                    font.family: Theme.mono
+                    font.pixelSize: 11
+                    text: panel.transcriber.status + (panel.transcriber.busy && panel.transcriber.progress > 0
+                          ? "  " + Math.round(panel.transcriber.progress * 100) + "%" : "")
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    visible: panel.transcriber.busy
+                    implicitHeight: 2
+                    color: Theme.field
+                    Rectangle {
+                        width: parent.width * panel.transcriber.progress
+                        height: parent.height
+                        color: Theme.accent
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: panel.transcriber.error !== ""
+                    text: panel.transcriber.error
+                    wrapMode: Text.Wrap
+                    color: Theme.errorText
+                    font.family: Theme.sans
+                    font.pixelSize: 12
+                    padding: 8
+                    Rectangle { z: -1; anchors.fill: parent; radius: Theme.radius; color: Theme.errorBg }
                 }
             }
         }
@@ -206,28 +282,49 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: 1
-            color: Theme.border
+            color: Theme.divider
         }
 
         ListView {
             id: list
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.margins: 8
             clip: true
-            spacing: 2
             model: panel.transcriber.captions
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: ScrollBar {
+                contentItem: Rectangle { implicitWidth: 6; radius: 2; color: "#4A4A4A" }
+            }
 
-            readonly property int playing: panel.transcriber.captions.revision >= 0
-                                           ? panel.transcriber.captions.indexAt(panel.position) : -1
-            onPlayingChanged: if (playing >= 0 && !activeFocus) positionViewAtIndex(playing, ListView.Contain)
+            // New captions open for typing, wherever they were added from.
+            Connections {
+                target: panel.transcriber.captions
+                function onInserted(row) {
+                    list.focusRow = row;
+                    list.positionViewAtIndex(row, ListView.Contain);
+                }
+            }
 
-            Label {
+            // Row whose text box should take focus once its delegate exists.
+            property int focusRow: -1
+
+            // The playing caption, or the last one before the playhead.
+            readonly property int current: {
+                const caps = panel.transcriber.captions;
+                if (caps.revision < 0) return -1;
+                const i = caps.indexAt(panel.position);
+                return i;
+            }
+            onCurrentChanged: if (current >= 0 && !activeFocus) positionViewAtIndex(current, ListView.Contain)
+
+            Text {
                 anchors.centerIn: parent
                 visible: list.count === 0
                 text: panel.transcriber.busy ? "" : "No captions yet"
-                color: Theme.muted
+                color: Theme.faint
+                font.family: Theme.sans
+                font.pixelSize: 12
             }
 
             delegate: Rectangle {
@@ -237,83 +334,104 @@ Rectangle {
                 required property string text
                 required property int speaker
 
+                readonly property bool on: list.current === index
+                readonly property bool named: panel.transcriber.captions.speakers.length > 0
+                property bool editing: false
+
                 width: ListView.view.width - 8
-                // Chip space is kept whenever speakers exist so hover can't shift rows.
-                readonly property bool chipRow: panel.transcriber.captions.speakers.length > 0
-                implicitHeight: Math.max(edit.implicitHeight + (chipRow ? chip.height + 2 : 0), 28) + 8
-                radius: Theme.radius
-                color: list.playing === index ? Theme.accentBg : (hover.hovered ? Theme.canvas : "transparent")
+                implicitHeight: body.implicitHeight + 18
+                radius: 2
+                color: on ? Theme.accentRow : hover.hovered ? Theme.rowHover : "transparent"
+
+                readonly property bool wantsFocus: list.focusRow === index
+                function startEditing() {
+                    editing = true;
+                    edit.forceActiveFocus();
+                    edit.cursorPosition = edit.length;
+                }
+                function takeFocus() {
+                    startEditing();
+                    list.focusRow = -1;
+                }
+                onWantsFocusChanged: if (wantsFocus) takeFocus()
+                Component.onCompleted: if (wantsFocus) takeFocus()
 
                 HoverHandler { id: hover }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: panel.seek(row.start)
+                    onDoubleClicked: row.startEditing()
+                }
 
-                Label {
-                    id: stamp
-                    x: 6
-                    y: 8
+                Text {
+                    x: 10
+                    y: 10
+                    width: 48
                     text: panel.fmt(row.start)
-                    color: list.playing === row.index ? Theme.accent : Theme.muted
+                    color: row.on ? Theme.text : Theme.faint
                     font.family: Theme.mono
                     font.pixelSize: 11
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: panel.seek(row.start)
-                    }
                 }
-                // Who speaks; click to hand the line to the next speaker.
-                Rectangle {
-                    id: chip
-                    // Unlabeled lines show it on hover so a speaker can be set.
-                    visible: row.speaker > 0 || (hover.hovered && panel.transcriber.captions.speakers.length > 0)
-                    opacity: row.speaker > 0 ? 1 : 0.6
-                    anchors.left: edit.left
-                    anchors.leftMargin: 4
-                    y: 6
-                    width: chipText.implicitWidth + 12
-                    height: chipText.implicitHeight + 4
-                    radius: height / 2
-                    color: row.speaker > 0 ? Theme.speaker(Theme.speakerBg, row.speaker) : Theme.canvas
+                Column {
+                    id: body
+                    x: 68
+                    y: 9
+                    width: row.width - x - 24
+                    spacing: 2
+                    // Who speaks; click to hand the line to the next speaker.
                     Text {
-                        id: chipText
-                        anchors.centerIn: parent
+                        visible: row.named
                         text: row.speaker > 0
                               ? panel.transcriber.captions.speakers[row.speaker - 1] || ("Speaker " + row.speaker)
                               : "+ speaker"
-                        color: row.speaker > 0 ? Theme.speaker(Theme.speakerInk, row.speaker) : Theme.muted
-                        font.pixelSize: 10
-                        font.weight: Font.DemiBold
+                        color: row.speaker > 0 ? Theme.speaker(Theme.speakerInk, row.speaker) : Theme.faint
+                        font.family: Theme.sans
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.margins: -3
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: panel.transcriber.captions.cycleSpeaker(row.index)
+                        }
                     }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: panel.transcriber.captions.cycleSpeaker(row.index)
+                    TextEdit {
+                        id: edit
+                        width: parent.width
+                        text: row.text
+                        readOnly: !row.editing
+                        wrapMode: TextEdit.Wrap
+                        color: row.on || row.editing ? Theme.textBright : Theme.textBody
+                        font.family: Theme.sans
+                        font.pixelSize: 13
+                        selectByMouse: row.editing
+                        selectionColor: Theme.accent
+                        // Clicks fall through to the row until editing starts.
+                        enabled: row.editing
+                        Rectangle {
+                            z: -1
+                            visible: row.editing
+                            anchors.fill: parent
+                            anchors.margins: -4
+                            radius: 2
+                            color: Theme.void_
+                            border.color: Theme.accent
+                        }
+                        function finish() {
+                            panel.transcriber.captions.setText(row.index, text);
+                            row.editing = false;
+                        }
+                        onActiveFocusChanged: if (!activeFocus && row.editing) finish()
+                        Keys.onReturnPressed: finish()
+                        Keys.onEscapePressed: {
+                            text = row.text;
+                            row.editing = false;
+                        }
                     }
-                }
-                TextArea {
-                    id: edit
-                    anchors.left: stamp.right
-                    anchors.leftMargin: 8
-                    anchors.right: remove.left
-                    y: row.chipRow ? chip.y + chip.height : 0
-                    text: row.text
-                    wrapMode: TextEdit.Wrap
-                    color: Theme.text
-                    font.pixelSize: 13
-                    padding: 4
-                    selectByMouse: true
-                    background: Rectangle {
-                        radius: 4
-                        color: edit.activeFocus ? Theme.surface : "transparent"
-                        border.color: edit.activeFocus ? Theme.border : "transparent"
-                    }
-                    onEditingFinished: panel.transcriber.captions.setText(row.index, text)
-                    Keys.onReturnPressed: focus = false
-                    Keys.onEscapePressed: { text = row.text; focus = false; }
                 }
                 Text {
-                    id: remove
                     anchors.right: parent.right
-                    anchors.rightMargin: 6
+                    anchors.rightMargin: 8
                     y: 8
                     text: "×"
                     opacity: hover.hovered ? 1 : 0

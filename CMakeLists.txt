@@ -24,7 +24,8 @@ target_compile_options(pbsub_flags INTERFACE
   $<$<CONFIG:Debug>:-fsanitize=undefined -fsanitize-trap=undefined>)
 target_compile_definitions(pbsub_flags INTERFACE _GLIBCXX_ASSERTIONS)
 
-add_library(pbsub_core STATIC src/edit.cpp src/export_plan.cpp src/captions.cpp)
+add_library(pbsub_core STATIC src/edit.cpp src/export_plan.cpp src/captions.cpp
+  src/peaks.cpp)
 target_link_libraries(pbsub_core PUBLIC pbsub_flags)
 target_include_directories(pbsub_core PUBLIC src)
 
@@ -34,11 +35,14 @@ set_source_files_properties(src/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(pbsub_ui
   URI Pbsub
   OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Pbsub
-  QML_FILES src/Main.qml src/Theme.qml src/Btn.qml src/Check.qml src/Select.qml src/TimelineBar.qml src/ExportDialog.qml
+  QML_FILES src/Main.qml src/Theme.qml src/Btn.qml src/Check.qml src/Select.qml src/Toggle.qml
+    src/TitleBar.qml src/TimelineBar.qml src/ExportDialog.qml
     src/CaptionsPanel.qml
   SOURCES src/timeline.h src/timeline.cpp src/exporter.h src/exporter.cpp
     src/caption_list.h src/caption_list.cpp src/transcriber.h src/transcriber.cpp
-    src/stt.h src/stt.cpp src/diarizer.h src/diarizer.cpp)
+    src/stt.h src/stt.cpp src/diarizer.h src/diarizer.cpp
+    src/waveform.h src/waveform.cpp
+  RESOURCES assets/fonts/Geist.ttf assets/fonts/GeistMono.ttf)
 # transcribe.cpp is loaded at runtime; only its header is needed here.
 target_include_directories(pbsub_ui PRIVATE third_party/transcribe/include)
 target_link_libraries(pbsub_ui PRIVATE Qt6::Quick pbsub_core whisper parakeet

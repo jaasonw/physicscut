@@ -71,6 +71,43 @@ void CaptionList::cycleSpeaker(int row) {
   Bump();
 }
 
+bool CaptionList::retime(int row, qint64 start, qint64 end, qint64 limit) {
+  if (row < 0 || !pbsub::RetimeCaption(items_, static_cast<std::size_t>(row),
+                                       start, end, limit)) {
+    return false;
+  }
+  TimesChanged(row);
+  return true;
+}
+
+bool CaptionList::shift(int row, qint64 start, qint64 limit) {
+  if (row < 0 || !pbsub::MoveCaption(items_, static_cast<std::size_t>(row),
+                                     start, limit)) {
+    return false;
+  }
+  TimesChanged(row);
+  return true;
+}
+
+int CaptionList::insertAt(qint64 ms, qint64 limit) {
+  // Model rows must be announced before they change, so place it on a copy.
+  auto next = items_;
+  const auto at = pbsub::InsertCaption(next, ms, limit);
+  if (!at) return -1;
+  const int row = static_cast<int>(*at);
+  beginInsertRows({}, row, row);
+  items_ = std::move(next);
+  endInsertRows();
+  Bump();
+  emit inserted(row);
+  return row;
+}
+
+void CaptionList::TimesChanged(int row) {
+  emit dataChanged(index(row), index(row), {kStart, kEnd});
+  Bump();
+}
+
 int CaptionList::indexAt(qint64 ms) const {
   return pbsub::CaptionAt(items_, ms);
 }
