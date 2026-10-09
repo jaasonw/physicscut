@@ -2,6 +2,7 @@
 #include <QCoreApplication>
 #include <QSignalSpy>
 #include <QTest>
+#include <algorithm>
 
 #include "transcriber.h"
 
@@ -63,6 +64,31 @@ class TranscribeTest : public QObject {
     QTRY_VERIFY_WITH_TIMEOUT(!t.busy(), 60'000);
     QVERIFY(t.error().isEmpty());
     QCOMPARE(t.captions()->count(), 1);
+  }
+
+  void speakersAreTold() {
+    Transcriber t;
+    t.setModelsDir(PBSUB_MODELS_DIR);
+    if (!t.canDiarize()) QSKIP("no Sortformer model or transcribe.cpp");
+    const auto& models = t.models();
+    const auto it = std::ranges::find_if(models, [](const QVariant& m) {
+      return m.toMap()["engine"] == "Parakeet";
+    });
+    if (it == models.end()) QSKIP("no Parakeet model");
+    QVERIFY(t.start(QUrl::fromLocalFile(PBSUB_TWO_SPEAKERS),
+                    it->toMap()["path"].toString(), 0, 1, "en", false, true));
+    QTRY_VERIFY_WITH_TIMEOUT(!t.busy(), 120'000);
+    QVERIFY2(t.error().isEmpty(), qPrintable(t.error()));
+    QCOMPARE(t.captions()->speakers().size(), 2);
+    // Voice A, then voice B ("... check the map."), then voice A again.
+    const auto& caps = t.captions()->items();
+    QCOMPARE(caps.front().speaker, 1);
+    QCOMPARE(caps.back().speaker, 1);
+    const auto map = std::ranges::find_if(caps, [](const pbsub::Caption& c) {
+      return c.text.find("map") != std::string::npos;
+    });
+    QVERIFY(map != caps.end());
+    QCOMPARE(map->speaker, 2);
   }
 
   void missingAudioIsAnError() {

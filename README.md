@@ -15,6 +15,9 @@ Put GGML model files in a `models` folder beside the app (or pick a folder in th
 - NVIDIA Parakeet: `ggml-parakeet-tdt-0.6b-v3-q8_0.bin` from huggingface.co/ggml-org/parakeet-GGUF
 - Alibaba Qwen3-ASR: `Qwen3-ASR-1.7B-Q8_0.gguf` and `mmproj-Qwen3-ASR-1.7B-Q8_0.gguf` from huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF (no timestamps of its own: speech is split with Silero and words spread across each piece)
 - Silero VAD: `ggml-silero-v6.2.0.bin` from huggingface.co/ggml-org/whisper-vad
+- NVIDIA Sortformer (speaker detection, up to 4 voices): `diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf` from huggingface.co/handy-computer/diar_streaming_sortformer_4spk-v2.1-gguf
+
+Speaker detection also needs the [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) runtime (MIT), which the app loads from its own folder so its ggml stays separate. Fetch the pinned, checksummed build with `bash scripts/fetch-transcribe.sh`; tick "Tell speakers apart" before transcribing, rename speakers in the panel, and choose "Speaker names in captions" on export.
 
 ## Keys
 

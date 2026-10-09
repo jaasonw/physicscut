@@ -421,6 +421,7 @@ std::unique_ptr<SttModel> SttModel::Load(const std::string& path) {
       return LoadQwenAsr(path);
     case Engine::kVad:
     case Engine::kProjector:
+    case Engine::kDiarizer:
       return nullptr;
   }
   return nullptr;

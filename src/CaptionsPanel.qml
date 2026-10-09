@@ -35,7 +35,8 @@ Rectangle {
         if (!model) return;
         transcriber.start(source, model.path, trackBox.visible ? trackBox.currentIndex - 1 : 0,
                           trackCount, whisper ? languages[langBox.currentIndex][0] : "auto",
-                          whisper && translate.checked);
+                          whisper && translate.checked,
+                          transcriber.canDiarize && speakersBox.checked);
     }
 
     color: Theme.surface
@@ -50,6 +51,7 @@ Rectangle {
         property int track: 0
         property string language: "auto"
         property bool translate: false
+        property bool diarize: true
     }
 
     FolderDialog {
@@ -129,6 +131,15 @@ Rectangle {
             onToggled: prefs.translate = checked
         }
 
+        Check {
+            id: speakersBox
+            visible: panel.transcriber.canDiarize
+            enabled: !panel.transcriber.busy
+            text: "Tell speakers apart"
+            checked: prefs.diarize
+            onToggled: prefs.diarize = checked
+        }
+
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
@@ -158,6 +169,38 @@ Rectangle {
             font.pixelSize: 12
             padding: 8
             background: Rectangle { color: Theme.errorBg; radius: Theme.radius }
+        }
+
+        // Rename speakers; names flow into the list, overlay and export.
+        Repeater {
+            model: panel.transcriber.captions.speakers
+            delegate: RowLayout {
+                id: speakerRow
+                required property string modelData
+                required property int index
+                Layout.fillWidth: true
+                spacing: 8
+                Rectangle {
+                    implicitWidth: 10
+                    implicitHeight: 10
+                    radius: 5
+                    color: Theme.speaker(Theme.speakerInk, speakerRow.index + 1)
+                }
+                TextField {
+                    Layout.fillWidth: true
+                    text: speakerRow.modelData
+                    placeholderText: "Speaker " + (speakerRow.index + 1)
+                    font.pixelSize: 13
+                    selectByMouse: true
+                    onEditingFinished: panel.transcriber.captions.renameSpeaker(speakerRow.index + 1, text)
+                    background: Rectangle {
+                        implicitHeight: 30
+                        radius: Theme.radius
+                        color: Theme.surface
+                        border.color: Theme.border
+                    }
+                }
+            }
         }
 
         Rectangle {
@@ -192,9 +235,12 @@ Rectangle {
                 required property int index
                 required property real start
                 required property string text
+                required property int speaker
 
                 width: ListView.view.width - 8
-                implicitHeight: Math.max(edit.implicitHeight, 28) + 8
+                // Chip space is kept whenever speakers exist so hover can't shift rows.
+                readonly property bool chipRow: panel.transcriber.captions.speakers.length > 0
+                implicitHeight: Math.max(edit.implicitHeight + (chipRow ? chip.height + 2 : 0), 28) + 8
                 radius: Theme.radius
                 color: list.playing === index ? Theme.accentBg : (hover.hovered ? Theme.canvas : "transparent")
 
@@ -214,12 +260,41 @@ Rectangle {
                         onClicked: panel.seek(row.start)
                     }
                 }
+                // Who speaks; click to hand the line to the next speaker.
+                Rectangle {
+                    id: chip
+                    // Unlabeled lines show it on hover so a speaker can be set.
+                    visible: row.speaker > 0 || (hover.hovered && panel.transcriber.captions.speakers.length > 0)
+                    opacity: row.speaker > 0 ? 1 : 0.6
+                    anchors.left: edit.left
+                    anchors.leftMargin: 4
+                    y: 6
+                    width: chipText.implicitWidth + 12
+                    height: chipText.implicitHeight + 4
+                    radius: height / 2
+                    color: row.speaker > 0 ? Theme.speaker(Theme.speakerBg, row.speaker) : Theme.canvas
+                    Text {
+                        id: chipText
+                        anchors.centerIn: parent
+                        text: row.speaker > 0
+                              ? panel.transcriber.captions.speakers[row.speaker - 1] || ("Speaker " + row.speaker)
+                              : "+ speaker"
+                        color: row.speaker > 0 ? Theme.speaker(Theme.speakerInk, row.speaker) : Theme.muted
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: panel.transcriber.captions.cycleSpeaker(row.index)
+                    }
+                }
                 TextArea {
                     id: edit
                     anchors.left: stamp.right
                     anchors.leftMargin: 8
                     anchors.right: remove.left
-                    y: 0
+                    y: row.chipRow ? chip.y + chip.height : 0
                     text: row.text
                     wrapMode: TextEdit.Wrap
                     color: Theme.text

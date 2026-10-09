@@ -100,8 +100,52 @@ std::vector<Caption> Remap(const std::vector<Caption>& captions,
       }
       before += r.end - r.start;
     }
-    if (first >= 0)
-      out.push_back({.start = first, .end = last, .text = c.text});
+    if (first >= 0) {
+      out.push_back(
+          {.start = first, .end = last, .text = c.text, .speaker = c.speaker});
+    }
+  }
+  return out;
+}
+
+int AssignSpeakers(std::vector<Caption>& captions,
+                   const std::vector<SpeakerTurn>& turns) {
+  std::vector<int> renumber;  // diarizer id -> order of first appearance
+  for (Caption& c : captions) {
+    int best = 0;
+    Ms best_overlap = 0;
+    for (const SpeakerTurn& t : turns) {
+      const Ms overlap = std::min(c.end, t.end) - std::max(c.start, t.start);
+      if (overlap > best_overlap && t.speaker > 0) {
+        best_overlap = overlap;
+        best = t.speaker;
+      }
+    }
+    if (best == 0) {
+      c.speaker = 0;
+      continue;
+    }
+    const auto at = static_cast<std::size_t>(best);
+    if (renumber.size() <= at) renumber.resize(at + 1, 0);
+    int& id = renumber.at(at);
+    if (id == 0)
+      id = static_cast<int>(
+               std::ranges::count_if(renumber, [](int n) { return n != 0; })) +
+           1;
+    c.speaker = id;
+  }
+  return static_cast<int>(
+      std::ranges::count_if(renumber, [](int n) { return n != 0; }));
+}
+
+std::vector<Caption> WithSpeakerNames(const std::vector<Caption>& captions,
+                                      const std::vector<std::string>& names) {
+  std::vector<Caption> out = captions;
+  for (Caption& c : out) {
+    const auto i = static_cast<std::size_t>(c.speaker - 1);
+    if (c.speaker > 0 && i < names.size() && !names.at(i).empty()) {
+      c.text = names.at(i) + ": " + c.text;
+    }
   }
   return out;
 }
@@ -120,6 +164,7 @@ Engine EngineOf(std::string_view filename) {
     return lower.find(part) != std::string::npos;
   };
   if (lower.starts_with("mmproj")) return Engine::kProjector;
+  if (has("sortformer") || has("diar")) return Engine::kDiarizer;
   if (has("parakeet")) return Engine::kParakeet;
   if (has("qwen") && has("asr")) return Engine::kQwenAsr;
   if (has("silero") || has("vad")) return Engine::kVad;

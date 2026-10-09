@@ -24,6 +24,25 @@ QString DefaultModelsDir() {
   return QDir(QCoreApplication::applicationDirPath()).filePath("models");
 }
 
+// transcribe.cpp's folder: PBSUB_TRANSCRIBE_DIR, else transcribe/ beside the
+// exe, else third_party/transcribe/<platform>/ in a parent (dev builds).
+QString FindTranscribeDir() {
+  const QString lib = QString::fromUtf8(pbsub::kTranscribeLib.data(),
+                                        pbsub::kTranscribeLib.size());
+  QString env = qEnvironmentVariable("PBSUB_TRANSCRIBE_DIR");
+  if (!env.isEmpty() && QDir(env).exists(lib)) return env;
+  const QString platform = QString::fromUtf8(pbsub::kTranscribePlatform.data(),
+                                             pbsub::kTranscribePlatform.size());
+  QDir d(QCoreApplication::applicationDirPath());
+  if (d.exists("transcribe/" + lib)) return d.filePath("transcribe");
+  for (int i = 0; i < 4; ++i) {
+    const QString dev = "third_party/transcribe/" + platform;
+    if (d.exists(dev + "/" + lib)) return d.filePath(dev);
+    if (!d.cdUp()) break;
+  }
+  return {};
+}
+
 QString EngineLabel(pbsub::Engine engine) {
   switch (engine) {
     case pbsub::Engine::kParakeet:
@@ -48,6 +67,7 @@ Transcriber::Transcriber(QObject* parent) : QObject(parent) {
   if (models_dir_.isEmpty() || !QDir(models_dir_).exists()) {
     models_dir_ = DefaultModelsDir();
   }
+  transcribe_dir_ = FindTranscribeDir();
   refreshModels();
 }
 
@@ -63,6 +83,7 @@ void Transcriber::setModelsDir(const QString& dir) {
 void Transcriber::refreshModels() {
   models_.clear();
   vad_model_.clear();
+  diar_model_.clear();
   const QFileInfoList files =
       QDir(models_dir_)
           .entryInfoList({"*.bin", "*.gguf"}, QDir::Files, QDir::Name);
@@ -74,6 +95,10 @@ void Transcriber::refreshModels() {
       continue;
     }
     if (engine == pbsub::Engine::kProjector) continue;  // loads with its model
+    if (engine == pbsub::Engine::kDiarizer) {
+      diar_model_ = f.absoluteFilePath();
+      continue;
+    }
     models_.append(
         QVariantMap{{"path", f.absoluteFilePath()},
                     {"name", QString::fromStdString(pbsub::ModelName(name))},
@@ -83,12 +108,19 @@ void Transcriber::refreshModels() {
 }
 
 bool Transcriber::start(const QUrl& source, const QString& modelPath, int track,
-                        int trackCount, const QString& language,
-                        bool translate) {
+                        int trackCount, const QString& language, bool translate,
+                        bool diarize) {
   if (busy_) return false;
   error_.clear();
   if (modelPath.isEmpty()) {
     error_ = "Pick a model first.";
+    emit stateChanged();
+    return false;
+  }
+  if (diarize && !canDiarize()) {
+    error_ =
+        "Speaker detection needs a Sortformer model in the models folder "
+        "and transcribe.cpp (scripts/fetch-transcribe.sh).";
     emit stateChanged();
     return false;
   }
@@ -101,8 +133,9 @@ bool Transcriber::start(const QUrl& source, const QString& modelPath, int track,
       .language = language.isEmpty() ? "auto" : language.toStdString(),
       .translate = translate,
       .vad_model = vad_model_.toStdString()};
-  worker_ = std::jthread(&Transcriber::Work, this, source.toLocalFile(),
-                         modelPath, track, trackCount, std::move(options));
+  worker_ =
+      std::jthread(&Transcriber::Work, this, source.toLocalFile(), modelPath,
+                   track, trackCount, std::move(options), diarize);
   return true;
 }
 
@@ -119,32 +152,34 @@ void Transcriber::Post(const QString& status, double progress) {
       Qt::QueuedConnection);
 }
 
-void Transcriber::Work(const QString& source, const QString& model_path,
-                       int track, int track_count,
-                       const pbsub::SttOptions& options) {
-  const auto finish = [this](std::optional<std::vector<pbsub::Caption>> result,
-                             QString error) {
-    QMetaObject::invokeMethod(
-        this,
-        [this, result = std::move(result), error = std::move(error)]() mutable {
-          busy_ = false;
-          progress_ = 0;
-          error_ = error;
-          if (result) {
-            status_ = QString("%1 captions").arg(result->size());
-            captions_.Reset(std::move(*result));
-          } else {
-            status_.clear();
-          }
-          emit stateChanged();
-        },
-        Qt::QueuedConnection);
-  };
+void Transcriber::Finish(std::optional<std::vector<pbsub::Caption>> result,
+                         QString error, int speakers) {
+  QMetaObject::invokeMethod(
+      this,
+      [this, result = std::move(result), error = std::move(error),
+       speakers]() mutable {
+        busy_ = false;
+        progress_ = 0;
+        error_ = error;
+        status_.clear();
+        if (result) {
+          status_ = QString("%1 captions").arg(result->size());
+          if (speakers > 0) status_ += QString(", %1 speakers").arg(speakers);
+          captions_.Reset(std::move(*result), speakers);
+        }
+        emit stateChanged();
+      },
+      Qt::QueuedConnection);
+}
 
+std::optional<std::vector<float>> Transcriber::ReadAudio(const QString& source,
+                                                         int track,
+                                                         int track_count,
+                                                         QString* error) {
   const QString ffmpeg = QStandardPaths::findExecutable("ffmpeg");
   if (ffmpeg.isEmpty()) {
-    finish(std::nullopt, "ffmpeg was not found on PATH.");
-    return;
+    *error = "ffmpeg was not found on PATH.";
+    return std::nullopt;
   }
   QProcess ff;
   ff.start(ffmpeg, ToQt(pbsub::AudioDecodeArgs(source.toStdString(), track,
@@ -156,27 +191,46 @@ void Transcriber::Work(const QString& source, const QString& model_path,
     if (abort_) {
       ff.kill();
       ff.waitForFinished();
-      finish(std::nullopt, {});
-      return;
+      return std::nullopt;  // canceled: no error
     }
   }
   raw += ff.readAllStandardOutput();
   if (ff.exitStatus() != QProcess::NormalExit || ff.exitCode() != 0) {
     const QString why = QString::fromUtf8(ff.readAllStandardError()).trimmed();
-    finish(std::nullopt,
-           "Could not read the audio." + (why.isEmpty() ? "" : "\n" + why));
-    return;
+    *error = "Could not read the audio." + (why.isEmpty() ? "" : "\n" + why);
+    return std::nullopt;
   }
   std::vector<float> pcm(static_cast<std::size_t>(raw.size()) / sizeof(float));
   std::memcpy(pcm.data(), raw.constData(), pcm.size() * sizeof(float));
-  raw.clear();
-  if (pcm.empty()) {
-    finish(std::nullopt, "That track has no audio.");
-    return;
-  }
+  if (pcm.empty()) *error = "That track has no audio.";
+  return pcm;
+}
 
-  if (abort_) {
-    finish(std::nullopt, {});
+int Transcriber::Diarize(const std::vector<float>& pcm,
+                         std::vector<pbsub::Caption>& captions,
+                         QString* error) {
+  Post("Finding speakers", 0);
+  std::string why;
+  if (diarizer_ == nullptr) {
+    diarizer_ = pbsub::Diarizer::Load(transcribe_dir_.toStdString(),
+                                      diar_model_.toStdString(), &why);
+  }
+  const auto turns =
+      diarizer_ == nullptr ? std::nullopt : diarizer_->Run(pcm, &why);
+  if (!turns) {
+    *error = QString::fromStdString(why);
+    return 0;
+  }
+  return pbsub::AssignSpeakers(captions, *turns);
+}
+
+void Transcriber::Work(const QString& source, const QString& model_path,
+                       int track, int track_count,
+                       const pbsub::SttOptions& options, bool diarize) {
+  QString error;
+  const auto pcm = ReadAudio(source, track, track_count, &error);
+  if (!pcm || pcm->empty() || abort_) {
+    Finish(std::nullopt, abort_ ? QString() : error);
     return;
   }
   const std::string path = model_path.toStdString();
@@ -188,7 +242,7 @@ void Transcriber::Work(const QString& source, const QString& model_path,
     model_path_.clear();
     model_ = pbsub::SttModel::Load(path);
     if (model_ == nullptr) {
-      finish(std::nullopt, "Could not load " + model_path);
+      Finish(std::nullopt, "Could not load " + model_path);
       return;
     }
     model_path_ = path;
@@ -196,11 +250,13 @@ void Transcriber::Work(const QString& source, const QString& model_path,
 
   Post("Transcribing", 0);
   auto result = model_->Run(
-      pcm, options,
+      *pcm, options,
       [this](int percent) { Post("Transcribing", percent / 100.0); }, abort_);
-  if (!result && !abort_) {
-    finish(std::nullopt, "Transcription failed.");
+  if (!result) {
+    Finish(std::nullopt, abort_ ? QString() : "Transcription failed.");
     return;
   }
-  finish(std::move(result), {});
+  // A failed speaker pass keeps the transcript and reports why.
+  const int speakers = diarize ? Diarize(*pcm, *result, &error) : 0;
+  Finish(std::move(result), error, speakers);
 }

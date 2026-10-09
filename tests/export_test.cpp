@@ -130,6 +130,26 @@ class ExportTest : public QObject {
     QVERIFY(Read("burn.srt").contains("00:00:03,500 --> 00:00:04,500\nsecond"));
   }
 
+  void speakerNamesPrefixText() {
+    Cut();
+    CaptionList named;
+    named.Reset({{.start = 1'000, .end = 2'000, .text = "first", .speaker = 1},
+                 {.start = 6'000, .end = 7'000, .text = "second"}},
+                1);
+    named.renameSpeaker(1, "Jay");
+    Exporter e;
+    QSignalSpy done(&e, &Exporter::finished);
+    QVERIFY(e.start(source_, QUrl::fromLocalFile(dir_.filePath("names.mp4")),
+                    &timeline_, &named,
+                    {{"lossless", false},
+                     {"audioTracks", 2},
+                     {"srt", true},
+                     {"names", true}}));
+    QVERIFY(done.wait(60'000) && done.first().first().toBool());
+    QVERIFY(Read("names.srt").contains("Jay: first"));
+    QVERIFY(Read("names.srt").contains("\nsecond"));  // no speaker, no prefix
+  }
+
   void burnInNeedsReencode() {
     Cut();
     Exporter e;

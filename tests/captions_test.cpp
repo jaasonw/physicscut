@@ -100,6 +100,31 @@ void Qwen() {
   CHECK(pbsub::SpreadWords("  ", 0, 100).empty());
 }
 
+void Speakers() {
+  Caps caps{{0, 1'000, "a"},
+            {1'000, 2'000, "b"},
+            {2'000, 3'000, "c"},
+            {5'000, 6'000, "silence"}};
+  // The diarizer calls the first voice 2; captions should still start at 1.
+  const std::vector<pbsub::SpeakerTurn> turns{
+      {0, 1'100, 2}, {1'100, 2'600, 1}, {2'600, 3'000, 2}};
+  CHECK(pbsub::AssignSpeakers(caps, turns) == 2);
+  CHECK(caps[0].speaker == 1);
+  CHECK(caps[1].speaker == 2);  // overlaps voice 1 most
+  CHECK(caps[2].speaker == 2);  // 600 ms of voice 1 beats 400 ms of voice 2
+  CHECK(caps[3].speaker == 0);
+
+  const auto named = pbsub::WithSpeakerNames(caps, {"Jay", ""});
+  CHECK(named[0].text == "Jay: a");
+  CHECK(named[1].text == "b");  // empty name: no prefix
+  CHECK(named[3].text == "silence");
+
+  // Remap carries the speaker through.
+  CHECK(pbsub::Remap(caps, {{0, 3'000}})[1].speaker == 2);
+  CHECK(pbsub::EngineOf("diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf") ==
+        Engine::kDiarizer);
+}
+
 void Decode() {
   const auto one = pbsub::AudioDecodeArgs("in.mp4", 2, 3);
   CHECK(std::ranges::find(one, "0:a:2") != one.end());
@@ -121,6 +146,7 @@ int main() {
   Lookup();
   Models();
   Qwen();
+  Speakers();
   Decode();
   return check::Finish("captions_test");
 }

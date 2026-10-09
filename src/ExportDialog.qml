@@ -51,6 +51,7 @@ Popup {
         property alias burn: burnBox.checked
         property alias srt: srtBox.checked
         property alias vtt: vttBox.checked
+        property alias names: namesBox.checked
         property alias encoder: encoderBox.currentIndex
     }
 
@@ -147,6 +148,12 @@ Popup {
                 text: "Burn into the picture (uses Re-encode)"
                 onToggled: if (checked) dlg.lossless = false
             }
+            Check {
+                id: namesBox
+                visible: dlg.captions.speakers.length > 0
+                text: "Speaker names in captions"
+                checked: true
+            }
             RowLayout {
                 spacing: 16
                 Check { id: srtBox; text: "Save .srt" }
@@ -237,7 +244,8 @@ Popup {
                         soft: softBox.checked,
                         burn: burnBox.checked,
                         srt: srtBox.checked,
-                        vtt: vttBox.checked
+                        vtt: vttBox.checked,
+                        names: namesBox.visible && namesBox.checked
                     });
                 }
             }

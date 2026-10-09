@@ -163,8 +163,17 @@ ApplicationWindow {
                 Label {
                     id: overlay
                     readonly property rect area: video.contentRect
-                    text: transcriber.captions.revision >= 0 ? transcriber.captions.textAt(player.position) : ""
-                    visible: text !== ""
+                    readonly property string line: transcriber.captions.revision >= 0
+                                                   ? transcriber.captions.textAt(player.position) : ""
+                    readonly property int speaker: transcriber.captions.revision >= 0
+                                                   ? transcriber.captions.speakerAt(player.position) : 0
+                    function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+                    textFormat: Text.StyledText
+                    text: line === "" ? "" : speaker > 0
+                          ? "<font color=\"" + Theme.speaker(Theme.speakerOnDark, speaker) + "\">"
+                            + esc(transcriber.captions.speakers[speaker - 1] || "") + "</font> " + esc(line)
+                          : esc(line)
+                    visible: line !== ""
                     width: Math.min(implicitWidth, area.width * 0.9)
                     x: area.x + (area.width - width) / 2
                     y: area.y + area.height * 0.94 - height

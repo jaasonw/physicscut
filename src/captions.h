@@ -13,7 +13,15 @@ struct Caption {
   Ms start;
   Ms end;
   std::string text;
+  int speaker = 0;  // 1-based; 0 = not known
   bool operator==(const Caption&) const = default;
+};
+
+// Who spoke when, from a diarizer. speaker is 1-based.
+struct SpeakerTurn {
+  Ms start;
+  Ms end;
+  int speaker;
 };
 
 // A timed word; text keeps its leading space when it starts a new word.
@@ -37,16 +45,27 @@ std::string ToVtt(const std::vector<Caption>& captions);
 std::vector<Caption> Remap(const std::vector<Caption>& captions,
                            const std::vector<Range>& clips);
 
+// Gives each caption the speaker it overlaps most (0 when none), numbering
+// speakers by first appearance so "Speaker 1" talks first. Returns how many
+// speakers the captions use.
+int AssignSpeakers(std::vector<Caption>& captions,
+                   const std::vector<SpeakerTurn>& turns);
+
+// Prefixes "Name: " from names[speaker - 1]; captions without one stay as-is.
+std::vector<Caption> WithSpeakerNames(const std::vector<Caption>& captions,
+                                      const std::vector<std::string>& names);
+
 // Index of the caption showing at t, or -1.
 int CaptionAt(const std::vector<Caption>& captions, Ms t);
 
-// kVad and kProjector are helper files, not speech models.
+// kVad, kProjector and kDiarizer are helper files, not speech models.
 enum class Engine : std::uint8_t {
   kWhisper,
   kParakeet,
   kQwenAsr,
   kVad,
   kProjector,
+  kDiarizer,
 };
 
 // Engine by model filename; whisper.cpp is the fallback since most GGML

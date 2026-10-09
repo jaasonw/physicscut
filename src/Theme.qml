@@ -15,6 +15,12 @@ QtObject {
     readonly property color errorText: "#9F2F2D"
     readonly property color errorBg: "#FDEBEC"
 
+    // Per speaker: ink on light, wash behind chips, ink on the dark video.
+    readonly property var speakerInk: ["#1F6C9F", "#346538", "#956400", "#9F2F2D"]
+    readonly property var speakerBg: ["#E1F3FE", "#EDF3EC", "#FBF3DB", "#FDEBEC"]
+    readonly property var speakerOnDark: ["#8CCBF7", "#9BD49B", "#F2C46D", "#F59A93"]
+    function speaker(colors, id) { return colors[(id - 1) % colors.length]; }
+
     readonly property string sans: "Segoe UI Variable Text"
     readonly property string mono: "Cascadia Mono"
     readonly property int radius: 6

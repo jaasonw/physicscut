@@ -42,7 +42,8 @@ class Exporter : public QObject {
   // How far lossless export moves clip starts back, in ms.
   Q_INVOKABLE [[nodiscard]] qint64 maxSnap(Timeline* timeline) const;
   // options: lossless, encoder, audioTracks, and caption outputs soft
-  // (subtitle track), burn (into the picture), srt / vtt (sidecar files).
+  // (subtitle track), burn (into the picture), srt / vtt (sidecar files),
+  // names ("Speaker: " prefixes).
   Q_INVOKABLE bool start(const QUrl& source, const QUrl& output,
                          Timeline* timeline, CaptionList* captions,
                          const QVariantMap& options);

@@ -24,6 +24,15 @@ QStringList ToQt(const std::vector<std::string>& args) {
   return out;
 }
 
+// Captions moved onto the output timeline, optionally with speaker names.
+std::vector<pbsub::Caption> OutputCaptions(
+    const CaptionList* captions, const std::vector<pbsub::Range>& out_clips,
+    bool names) {
+  if (captions == nullptr) return {};
+  auto out = pbsub::Remap(captions->items(), out_clips);
+  return names ? pbsub::WithSpeakerNames(out, captions->speakerNames()) : out;
+}
+
 }  // namespace
 
 Exporter::Exporter(QObject* parent) : QObject(parent) {
@@ -135,8 +144,8 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
   // Lossless output starts at the snapped keyframes, so captions follow those.
   const auto out_clips =
       lossless ? pbsub::SnapStarts(clips, keyframes_) : clips;
-  captions_ = captions == nullptr ? std::vector<pbsub::Caption>{}
-                                  : pbsub::Remap(captions->items(), out_clips);
+  captions_ =
+      OutputCaptions(captions, out_clips, options.value("names").toBool());
   pbsub::Subtitles subs;
   run_.setWorkingDirectory({});
   if (!captions_.empty() && (soft || burn)) {

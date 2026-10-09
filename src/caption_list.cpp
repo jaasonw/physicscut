@@ -12,6 +12,8 @@ QVariant CaptionList::data(const QModelIndex& index, int role) const {
       return QVariant::fromValue(c.start);
     case kEnd:
       return QVariant::fromValue(c.end);
+    case kSpeaker:
+      return c.speaker;
     case kText:
     case Qt::DisplayRole:
       return QString::fromStdString(c.text);
@@ -28,13 +30,44 @@ bool CaptionList::setData(const QModelIndex& index, const QVariant& value,
 }
 
 QHash<int, QByteArray> CaptionList::roleNames() const {
-  return {{kStart, "start"}, {kEnd, "end"}, {kText, "text"}};
+  return {
+      {kStart, "start"}, {kEnd, "end"}, {kText, "text"}, {kSpeaker, "speaker"}};
 }
 
-void CaptionList::Reset(std::vector<pbsub::Caption> items) {
+void CaptionList::Reset(std::vector<pbsub::Caption> items, int speakers) {
   beginResetModel();
   items_ = std::move(items);
+  names_.clear();
+  for (int i = 1; i <= speakers; ++i)
+    names_.append(QString("Speaker %1").arg(i));
   endResetModel();
+  Bump();
+}
+
+std::vector<std::string> CaptionList::speakerNames() const {
+  std::vector<std::string> out;
+  for (const QString& n : names_) out.push_back(n.toStdString());
+  return out;
+}
+
+int CaptionList::speakerAt(qint64 ms) const {
+  const int i = indexAt(ms);
+  return i < 0 ? 0 : items_.at(static_cast<std::size_t>(i)).speaker;
+}
+
+void CaptionList::renameSpeaker(int speaker, const QString& name) {
+  if (speaker < 1 || speaker > names_.size()) return;
+  const QString next = name.trimmed();
+  if (names_.at(speaker - 1) == next) return;
+  names_[speaker - 1] = next;
+  Bump();
+}
+
+void CaptionList::cycleSpeaker(int row) {
+  if (row < 0 || row >= count() || names_.isEmpty()) return;
+  int& s = items_.at(static_cast<std::size_t>(row)).speaker;
+  s = s >= names_.size() ? 1 : s + 1;
+  emit dataChanged(index(row), index(row), {kSpeaker});
   Bump();
 }
 

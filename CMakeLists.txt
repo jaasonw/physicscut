@@ -38,7 +38,9 @@ qt_add_qml_module(pbsub_ui
     src/CaptionsPanel.qml
   SOURCES src/timeline.h src/timeline.cpp src/exporter.h src/exporter.cpp
     src/caption_list.h src/caption_list.cpp src/transcriber.h src/transcriber.cpp
-    src/stt.h src/stt.cpp)
+    src/stt.h src/stt.cpp src/diarizer.h src/diarizer.cpp)
+# transcribe.cpp is loaded at runtime; only its header is needed here.
+target_include_directories(pbsub_ui PRIVATE third_party/transcribe/include)
 target_link_libraries(pbsub_ui PRIVATE Qt6::Quick pbsub_core whisper parakeet
   llama ${MTMD_LIBRARY})
 
@@ -61,10 +63,13 @@ qt_add_executable(export_test tests/export_test.cpp)
 target_link_libraries(export_test PRIVATE Qt6::Test Qt6::Quick pbsub_ui pbsub_core)
 add_test(NAME export COMMAND export_test)
 
+set(PBSUB_TEST_MODELS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/models CACHE PATH
+  "Models for transcribe_test (point at a local copy when the source is on a slow share)")
 qt_add_executable(transcribe_test tests/transcribe_test.cpp)
 target_compile_definitions(transcribe_test PRIVATE
-  PBSUB_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models"
-  PBSUB_SPEECH="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/speech.opus")
+  PBSUB_MODELS_DIR="${PBSUB_TEST_MODELS_DIR}"
+  PBSUB_SPEECH="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/speech.opus"
+  PBSUB_TWO_SPEAKERS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/two_speakers.opus")
 target_link_libraries(transcribe_test PRIVATE Qt6::Test Qt6::Quick pbsub_ui pbsub_core)
 add_test(NAME transcribe COMMAND transcribe_test)
 
