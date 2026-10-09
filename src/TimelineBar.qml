@@ -299,6 +299,8 @@ Item {
                     id: drag
                     anchors.fill: parent
                     hoverEnabled: true
+                    // Right-click deletes; works on blocks too thin for the x.
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                     // 0 moves the block, 1 drags its start, 2 its end.
                     property int mode: 0
                     property real pressX: 0
@@ -315,6 +317,10 @@ Item {
                                  : edgeAt(mouseX) !== 0 ? Qt.SizeHorCursor : Qt.OpenHandCursor
 
                     onPressed: mouse => {
+                        if (mouse.button === Qt.RightButton) {
+                            bar.captions.remove(block.index);
+                            return;
+                        }
                         mode = edgeAt(mouse.x);
                         pressX = mapToItem(lane, mouse.x, 0).x;
                         fromStart = block.start;
@@ -322,7 +328,7 @@ Item {
                         moved = false;
                     }
                     onPositionChanged: mouse => {
-                        if (!pressed) return;
+                        if (!(pressedButtons & Qt.LeftButton)) return;
                         // Lane coordinates: the block itself moves under the cursor.
                         const dx = mapToItem(lane, mouse.x, 0).x - pressX;
                         if (!moved && Math.abs(dx) < 3) return;
@@ -334,7 +340,30 @@ Item {
                         else bar.captions.retime(block.index, block.start, fromEnd + dms, limit);
                         bar.seek(mode === 2 ? block.end - 1 : block.start);
                     }
-                    onClicked: if (!moved) bar.seek(block.start)
+                    onClicked: mouse => { if (mouse.button === Qt.LeftButton && !moved) bar.seek(block.start); }
+                }
+                // Delete button, clear of the 6 px resize edge.
+                Rectangle {
+                    visible: (drag.containsMouse || removeCaption.containsMouse) && !drag.pressed && block.width > 40
+                    x: block.width - width - 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 16
+                    height: 16
+                    radius: 2
+                    color: removeCaption.containsMouse ? Theme.closeHover : "#B3141414"
+                    Text {
+                        anchors.centerIn: parent
+                        text: "×"
+                        color: Theme.textBright
+                        font.pixelSize: 12
+                    }
+                    MouseArea {
+                        id: removeCaption
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: bar.captions.remove(block.index)
+                    }
                 }
             }
         }

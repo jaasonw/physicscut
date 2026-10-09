@@ -71,6 +71,23 @@ Item {
             compare(root.pos, 3000);
         }
 
+        function test_laneDeletesCaptions() {
+            const laneY = 111;
+            // Right-click deletes.
+            mouseDoubleClickSequence(withLane, 200, laneY);
+            compare(tr.captions.count, 1);
+            mouseClick(withLane, 300, laneY, Qt.RightButton);
+            compare(tr.captions.count, 0);
+
+            // The x shows on hover, 8 px in from the block's right edge.
+            mouseDoubleClickSequence(withLane, 200, laneY);  // block spans x 200..400
+            compare(tr.captions.count, 1);
+            mouseMove(withLane, 300, laneY);
+            mouseMove(withLane, 389, laneY);
+            mouseClick(withLane, 389, laneY);
+            compare(tr.captions.count, 0);
+        }
+
         function test_clickSeeks() {
             mouseClick(bar, 500, 50);
             compare(root.pos, 5000);
