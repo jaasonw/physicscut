@@ -31,6 +31,17 @@ void Keyframes() {
         (Clips{{400, 1'000}, {800, 900}, {800, 2'000}}));
   CHECK(physicscut::MaxSnap(clips, k) == 900);
   CHECK(physicscut::SnapStarts(clips, {}) == clips);
+
+  CHECK(physicscut::StepKeyframe(k, 0, 1) == 400);
+  CHECK(physicscut::StepKeyframe(k, 400, 1) == 800);
+  CHECK(physicscut::StepKeyframe(k, 800, 1) == 800);
+  CHECK(physicscut::StepKeyframe(k, 800, -1) == 400);
+  CHECK(physicscut::StepKeyframe(k, 410, -1) == 0);
+  CHECK(physicscut::StepKeyframe({}, 500, 1) == 500);
+
+  CHECK(physicscut::ClipOutputPath("X:/out.mp4", 0, 2) == "X:/out-clip-01.mp4");
+  CHECK(physicscut::ClipOutputPath("X:/out.mp4", 9, 100) ==
+        "X:/out-clip-010.mp4");
 }
 
 void Concat() {
@@ -43,6 +54,18 @@ void Concat() {
   const Args a = physicscut::LosslessArgs("list.txt", "out.mp4");
   CHECK(a.back() == "out.mp4");
   CHECK(std::ranges::find(a, "copy") != a.end());
+
+  const Args one_track =
+      physicscut::LosslessArgs("list.txt", "out.mp4", {}, 1, 90, 0);
+  CHECK(std::ranges::find(one_track, "0:a:1") != one_track.end());
+  const auto rot = std::ranges::find(one_track, "-display_rotation");
+  CHECK(rot != one_track.end() && *(rot + 1) == "-90");
+
+  const Args muted = physicscut::LosslessArgs("list.txt", "out.mp4", {},
+                                              physicscut::kAudioNone, 90, -90);
+  CHECK(std::ranges::find(muted, "-an") != muted.end());
+  const auto rot2 = std::ranges::find(muted, "-display_rotation");
+  CHECK(rot2 != muted.end() && *(rot2 + 1) == "180");
 }
 
 void Reencode() {
@@ -64,6 +87,34 @@ void Reencode() {
   CHECK(std::ranges::find(silent, "[0:v:0]concat=n=1:v=1:a=0[v]") !=
         silent.end());
   CHECK(*(std::ranges::find(silent, "-crf") + 1) == "18");
+
+  const Args rotated =
+      physicscut::ReencodeArgs("in.mp4", {{0, 1'000}}, 2, "libx264", "o.mp4",
+                               {.soft = {}, .burn = "s.srt"}, 1, 90);
+  const auto fc = std::ranges::find(rotated, "-filter_complex");
+  CHECK(fc != rotated.end() &&
+        *(fc + 1) ==
+            "[0:v:0][0:a:1]concat=n=1:v=1:a=1[cv][a0];"
+            "[cv]transpose=1,subtitles=filename='s.srt'[v]");
+
+  const Args stripped =
+      physicscut::ReencodeArgs("in.mp4", {{0, 1'000}}, 2, "libx264", "o.mp4",
+                               {}, physicscut::kAudioNone, 270);
+  CHECK(std::ranges::find(stripped, "-an") != stripped.end());
+  const auto sfc = std::ranges::find(stripped, "-filter_complex");
+  CHECK(sfc != stripped.end() &&
+        *(sfc + 1) == "[0:v:0]concat=n=1:v=1:a=0[cv];[cv]transpose=2[v]");
+
+  const Args scaled =
+      physicscut::ReencodeArgs("in.mp4", {{0, 1'000}}, 0, "libx264", "o.mkv",
+                               {}, physicscut::kAudioNone, 0, 720, 2);
+  CHECK(*(std::ranges::find(scaled, "-crf") + 1) == "28");
+  CHECK(std::ranges::find(scaled, "-movflags") == scaled.end());
+  const auto scfc = std::ranges::find(scaled, "-filter_complex");
+  CHECK(scfc != scaled.end() &&
+        *(scfc + 1) ==
+            "[0:v:0]concat=n=1:v=1:a=0[cv];"
+            "[cv]scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)'[v]");
 }
 
 void Subtitles() {

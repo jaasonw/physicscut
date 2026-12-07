@@ -16,6 +16,7 @@ Item {
     property url source
     property int audioTrack: 0
     property CaptionList captions: null
+    property var keyframes: []
     signal seek(real ms)
 
     readonly property real duration: Math.max(1, timeline.duration)
@@ -200,6 +201,36 @@ Item {
             playhead: bar.position
             color: Theme.wave
             playedColor: Theme.played
+        }
+
+        // Keyframe tick markers along the bottom edge of the waveform track.
+        Canvas {
+            id: keyframeTicks
+            anchors.fill: parent
+            visible: bar.keyframes && bar.keyframes.length > 0
+            readonly property var keys: bar.keyframes
+            readonly property real vStart: bar.viewStart
+            readonly property real vMs: bar.viewMs
+            onKeysChanged: requestPaint()
+            onVStartChanged: requestPaint()
+            onVMsChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            onPaint: {
+                const g = getContext("2d");
+                g.clearRect(0, 0, width, height);
+                if (!keys || keys.length === 0 || width <= 0 || vMs <= 0) return;
+                g.fillStyle = "rgba(255, 255, 255, 0.35)";
+                let lastX = -10;
+                for (let i = 0; i < keys.length; i++) {
+                    const ms = keys[i];
+                    if (ms < vStart) continue;
+                    if (ms > vStart + vMs) break;
+                    const x = Math.round((ms - vStart) / vMs * width);
+                    if (x - lastX < 4) continue;
+                    lastX = x;
+                    g.fillRect(x, height - 5, 1, 5);
+                }
+            }
         }
 
         // Cut-out parts: shade everything between kept clips.

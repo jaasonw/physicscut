@@ -1,9 +1,14 @@
 #include "exporter.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QVariantMap>
 #include <algorithm>
 
@@ -36,6 +41,28 @@ std::vector<physicscut::Caption> OutputCaptions(
                : out;
 }
 
+// Existing video display rotation (CCW degrees as ffprobe reports), or 0.
+int ReadSourceRotation(const QString& ffprobe, const QString& src) {
+  if (ffprobe.isEmpty()) return 0;
+  QProcess p;
+  p.start(ffprobe,
+          {"-v", "error", "-select_streams", "v:0", "-show_entries",
+           "stream_tags=rotate:stream_side_data=rotation", "-of", "json", src});
+  if (!p.waitForFinished(5'000) || p.exitCode() != 0) return 0;
+  const QJsonArray streams = QJsonDocument::fromJson(p.readAllStandardOutput())
+                                 .object()
+                                 .value("streams")
+                                 .toArray();
+  if (streams.isEmpty()) return 0;
+  const QJsonObject s = streams.first().toObject();
+  int rot = -s.value("tags").toObject().value("rotate").toString().toInt();
+  for (const QJsonValue sd : s.value("side_data_list").toArray()) {
+    const QJsonObject obj = sd.toObject();
+    if (obj.contains("rotation")) rot = obj.value("rotation").toInt();
+  }
+  return rot;
+}
+
 }  // namespace
 
 Exporter::Exporter(QObject* parent) : QObject(parent) {
@@ -52,8 +79,8 @@ Exporter::Exporter(QObject* parent) : QObject(parent) {
       const QByteArray line = run_.readLine().trimmed();
       if (const auto ms = physicscut::ParseProgress(line.toStdString());
           ms && total_ > 0) {
-        progress_ = std::min(
-            1.0, static_cast<double>(*ms) / static_cast<double>(total_));
+        progress_ = std::min(1.0, static_cast<double>(done_ms_ + *ms) /
+                                      static_cast<double>(total_));
         emit progressChanged();
       }
     }
@@ -67,6 +94,13 @@ Exporter::Exporter(QObject* parent) : QObject(parent) {
           [this](QProcess::ProcessError e) {
             if (e == QProcess::FailedToStart) Fail("Could not start ffmpeg.");
           });
+}
+
+QVariantList Exporter::keyframes() const {
+  QVariantList out;
+  out.reserve(static_cast<qsizetype>(keyframes_.size()));
+  for (const physicscut::Ms ms : keyframes_) out.append(qint64{ms});
+  return out;
 }
 
 QVariantList Exporter::encoders() {
@@ -104,33 +138,50 @@ qint64 Exporter::maxSnap(Timeline* timeline) const {
       physicscut::MergeTouching(timeline->edit().clips()), keyframes_);
 }
 
+qint64 Exporter::stepKeyframe(qint64 pos, int direction) const {
+  return physicscut::StepKeyframe(keyframes_, pos, direction);
+}
+
 bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
                      CaptionList* captions, const QVariantMap& options) {
   if (busy() || timeline == nullptr) return false;
   error_.clear();
   stderr_tail_.clear();
+  jobs_.clear();
   canceled_ = false;
   progress_ = 0;
+  done_ms_ = 0;
+  active_ms_ = 0;
   emit progressChanged();
 
-  const bool lossless = options.value("lossless", true).toBool();
-  const bool soft = options.value("soft").toBool();
-  const bool burn = options.value("burn").toBool();
+  lossless_ = options.value("lossless", true).toBool();
+  soft_ = options.value("soft").toBool();
+  burn_ = options.value("burn").toBool();
   sidecar_srt_ = options.value("srt").toBool();
   sidecar_vtt_ = options.value("vtt").toBool();
+  audio_tracks_ = options.value("audioTracks").toInt();
+  audio_track_ = options.value("audioTrack", physicscut::kAudioAll).toInt();
+  rotation_ = options.value("rotation", 0).toInt();
+  scale_height_ = options.value("scaleHeight", 0).toInt();
+  quality_ = options.value("quality", 0).toInt();
+  encoder_ = options.value("encoder", "libx264").toString();
+  const bool separate = options.value("separate").toBool();
+  const bool names = options.value("names").toBool();
+  overwrite_ = options.value("overwrite").toBool();
+  replacing_ = false;
 
-  const QString src = source.toLocalFile();
-  output_ = output.toLocalFile();
-  if (output_.isEmpty()) {
+  src_ = source.toLocalFile();
+  const QString base_output = overwrite_ ? src_ : output.toLocalFile();
+  if (base_output.isEmpty()) {
     Fail("Choose where to save the export.");
     return false;
   }
-  if (QFileInfo(output_) == QFileInfo(src)) {
-    Fail("Pick a different file than the source.");
+  if (lossless_ && burn_) {
+    Fail("Burning captions in needs Re-encode.");
     return false;
   }
-  if (lossless && burn) {
-    Fail("Burning captions in needs Re-encode.");
+  if (lossless_ && scale_height_ > 0) {
+    Fail("Downscaling needs Re-encode.");
     return false;
   }
   const auto clips = physicscut::MergeTouching(timeline->edit().clips());
@@ -138,64 +189,133 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
     Fail("Nothing to export: every part is cut.");
     return false;
   }
-  const QString ffmpeg = Tool("ffmpeg");
-  if (ffmpeg.isEmpty()) {
+  if (overwrite_ && separate && clips.size() > 1) {
+    Fail("Cannot overwrite the original when exporting separate clips.");
+    return false;
+  }
+  ffmpeg_ = Tool("ffmpeg");
+  if (ffmpeg_.isEmpty()) {
     Fail("ffmpeg was not found on PATH.");
     return false;
   }
 
-  // Lossless output starts at the snapped keyframes, so captions follow those.
+  if (!QueueJobs(base_output, clips, captions, separate, names)) return false;
+
+  source_rotation_ = lossless_ && (rotation_ % 360) != 0
+                         ? ReadSourceRotation(Tool("ffprobe"), src_)
+                         : 0;
+  first_output_ = overwrite_ ? src_ : jobs_.front().output;
+  StartNextJob();
+  return error_.isEmpty();
+}
+
+bool Exporter::QueueJobs(const QString& base_output,
+                         const std::vector<physicscut::Range>& clips,
+                         CaptionList* captions, bool separate, bool names) {
   const auto out_clips =
-      lossless ? physicscut::SnapStarts(clips, keyframes_) : clips;
-  captions_ =
-      OutputCaptions(captions, out_clips, options.value("names").toBool());
+      lossless_ ? physicscut::SnapStarts(clips, keyframes_) : clips;
+  total_ = 0;
+  if (separate && clips.size() > 1) {
+    for (std::size_t i = 0; i < clips.size(); ++i) {
+      const QString path = QString::fromStdString(physicscut::ClipOutputPath(
+          base_output.toStdString(), i, clips.size()));
+      if (QFileInfo(path) == QFileInfo(src_)) {
+        jobs_.clear();
+        Fail("Pick a different file than the source.");
+        return false;
+      }
+      const std::vector<physicscut::Range> one_clip{clips[i]};
+      const std::vector<physicscut::Range> one_out{out_clips[i]};
+      const physicscut::Ms dur = out_clips[i].end - out_clips[i].start;
+      total_ += dur;
+      jobs_.push_back({.output = path,
+                       .clips = one_clip,
+                       .out_clips = one_out,
+                       .captions = OutputCaptions(captions, one_out, names),
+                       .duration = dur});
+    }
+    return true;
+  }
+  if (!overwrite_ && QFileInfo(base_output) == QFileInfo(src_)) {
+    Fail("Pick a different file than the source.");
+    return false;
+  }
+  QString job_out = base_output;
+  if (overwrite_) {
+    const QFileInfo fi(src_);
+    const QString ext = fi.suffix().isEmpty() ? "mp4" : fi.suffix();
+    job_out =
+        fi.absoluteDir().filePath(QString(".physicscut-tmp-%1.%2")
+                                      .arg(QCoreApplication::applicationPid())
+                                      .arg(ext));
+  }
+  for (const physicscut::Range& r : out_clips) total_ += r.end - r.start;
+  jobs_.push_back({.output = job_out,
+                   .clips = clips,
+                   .out_clips = out_clips,
+                   .captions = OutputCaptions(captions, out_clips, names),
+                   .duration = total_});
+  return true;
+}
+
+void Exporter::StartNextJob() {
+  if (jobs_.empty()) return;
+  Job job = std::move(jobs_.front());
+  jobs_.pop_front();
+  output_ = job.output;
+  captions_ = std::move(job.captions);
+  active_ms_ = job.duration;
+  stderr_tail_.clear();
+
   physicscut::Subtitles subs;
   run_.setWorkingDirectory({});
-  if (!captions_.empty() && (soft || burn)) {
+  if (!captions_.empty() && (soft_ || burn_)) {
     subs_ = std::make_unique<QTemporaryFile>(
         QDir::temp().filePath("physicscut-XXXXXX.srt"));
     if (!subs_->open()) {
+      jobs_.clear();
       Fail("Could not write a temporary file.");
-      return false;
+      return;
     }
     subs_->write(physicscut::ToSrt(captions_).c_str());
     subs_->close();
     const QFileInfo info(subs_->fileName());
-    if (soft) subs.soft = info.absoluteFilePath().toStdString();
-    if (burn) {
+    if (soft_) subs.soft = info.absoluteFilePath().toStdString();
+    if (burn_) {
       subs.burn = info.fileName().toStdString();
       run_.setWorkingDirectory(info.absolutePath());
     }
   }
 
-  total_ = 0;
-  for (const physicscut::Range& r : out_clips) total_ += r.end - r.start;
   std::vector<std::string> args;
-  if (lossless) {
+  if (lossless_) {
     script_ = std::make_unique<QTemporaryFile>();
     if (!script_->open()) {
+      subs_ = nullptr;
+      jobs_.clear();
       Fail("Could not write a temporary file.");
-      return false;
+      return;
     }
     script_->write(
-        physicscut::ConcatScript(src.toStdString(), out_clips).c_str());
+        physicscut::ConcatScript(src_.toStdString(), job.out_clips).c_str());
     script_->close();
     args = physicscut::LosslessArgs(script_->fileName().toStdString(),
-                                    output_.toStdString(), subs.soft);
+                                    output_.toStdString(), subs.soft,
+                                    audio_track_, rotation_, source_rotation_);
   } else {
-    args = physicscut::ReencodeArgs(
-        src.toStdString(), clips, options.value("audioTracks").toInt(),
-        options.value("encoder", "libx264").toString().toStdString(),
-        output_.toStdString(), subs);
+    args = physicscut::ReencodeArgs(src_.toStdString(), job.clips,
+                                    audio_tracks_, encoder_.toStdString(),
+                                    output_.toStdString(), subs, audio_track_,
+                                    rotation_, scale_height_, quality_);
   }
-  run_.start(ffmpeg, ToQt(args));
+  run_.start(ffmpeg_, ToQt(args));
   emit stateChanged();
-  return true;
 }
 
 void Exporter::cancel() {
   if (!busy()) return;
   canceled_ = true;
+  jobs_.clear();
   run_.kill();
 }
 
@@ -223,7 +343,23 @@ void Exporter::OnRunFinished(int code, QProcess::ExitStatus status) {
   script_ = nullptr;
   subs_ = nullptr;
   const bool ok = !canceled_ && status == QProcess::NormalExit && code == 0;
+  if (ok && overwrite_) {
+    replacing_ = true;
+    emit aboutToOverwrite();
+    FinishOverwrite(40);
+    return;
+  }
   if (ok && !captions_.empty()) WriteSidecars();
+  if (ok && !jobs_.empty()) {
+    done_ms_ += active_ms_;
+    progress_ = total_ > 0 ? std::min(1.0, static_cast<double>(done_ms_) /
+                                               static_cast<double>(total_))
+                           : 0.0;
+    emit progressChanged();
+    StartNextJob();
+    return;
+  }
+  jobs_.clear();
   if (!ok) {
     QFile::remove(output_);
     if (canceled_) {
@@ -239,5 +375,38 @@ void Exporter::OnRunFinished(int code, QProcess::ExitStatus status) {
   progress_ = ok ? 1.0 : 0.0;
   emit progressChanged();
   emit stateChanged();
-  emit finished(ok, ok ? QUrl::fromLocalFile(output_) : QUrl());
+  emit finished(ok, ok ? QUrl::fromLocalFile(first_output_) : QUrl());
+}
+
+void Exporter::FinishOverwrite(int attempts_left) {
+  if (QFile::exists(src_) && !QFile::remove(src_)) {
+    // On Windows, QMediaPlayer releases its file handle asynchronously.
+    if (attempts_left > 0) {
+      QTimer::singleShot(50, this, [this, attempts_left] {
+        FinishOverwrite(attempts_left - 1);
+      });
+      return;
+    }
+    replacing_ = false;
+    QFile::remove(output_);
+    progress_ = 0.0;
+    emit progressChanged();
+    Fail("Could not overwrite the source file.");
+    return;
+  }
+  if (!QFile::rename(output_, src_)) {
+    replacing_ = false;
+    QFile::remove(output_);
+    progress_ = 0.0;
+    emit progressChanged();
+    Fail("Could not move exported file over the source.");
+    return;
+  }
+  replacing_ = false;
+  output_ = src_;
+  if (!captions_.empty()) WriteSidecars();
+  progress_ = 1.0;
+  emit progressChanged();
+  emit stateChanged();
+  emit finished(true, QUrl::fromLocalFile(src_));
 }

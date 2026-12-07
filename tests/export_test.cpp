@@ -16,17 +16,39 @@ namespace {
 struct Probe {
   double seconds = 0;
   qsizetype streams = 0;
+  int width = 0;
+  int height = 0;
+  int rotation = 0;
 };
 
 Probe ProbeFile(const QString& path) {
+  const QString entries = QStringLiteral(
+      "format=duration:stream=index,codec_type,width,height:"
+      "stream_side_data=rotation:stream_tags=rotate");
   QProcess p;
-  p.start("ffprobe", {"-v", "error", "-show_entries",
-                      "format=duration:stream=index", "-of", "json", path});
+  p.start("ffprobe",
+          {"-v", "error", "-show_entries", entries, "-of", "json", path});
   p.waitForFinished();
   const QJsonObject o =
       QJsonDocument::fromJson(p.readAllStandardOutput()).object();
-  return {.seconds = o["format"].toObject()["duration"].toString().toDouble(),
-          .streams = o["streams"].toArray().size()};
+  const QJsonArray streams = o["streams"].toArray();
+  Probe out{.seconds = o["format"].toObject()["duration"].toString().toDouble(),
+            .streams = streams.size()};
+  for (const QJsonValue v : streams) {
+    const QJsonObject s = v.toObject();
+    if (s["codec_type"].toString() == "video") {
+      out.width = s["width"].toInt();
+      out.height = s["height"].toInt();
+      out.rotation = -s["tags"].toObject()["rotate"].toString().toInt();
+      for (const QJsonValue sd : s["side_data_list"].toArray()) {
+        if (sd.toObject().contains("rotation")) {
+          out.rotation = sd.toObject()["rotation"].toInt();
+        }
+      }
+      break;
+    }
+  }
+  return out;
 }
 
 }  // namespace
@@ -157,6 +179,85 @@ class ExportTest : public QObject {
                      &timeline_, &captions_,
                      {{"lossless", true}, {"burn", true}}));
     QVERIFY(!e.error().isEmpty());
+  }
+
+  void keyframeStepJumpsBetweenKeyframes() {
+    Exporter e;
+    e.probe(source_);
+    QTRY_VERIFY_WITH_TIMEOUT(e.keyframesReady(), 30'000);
+    QVERIFY(e.keyframes().size() >= 10);
+    QCOMPARE(e.stepKeyframe(0, 1), 1'000);
+    QCOMPARE(e.stepKeyframe(1'000, 1), 2'000);
+    QCOMPARE(e.stepKeyframe(2'000, -1), 1'000);
+    QCOMPARE(e.stepKeyframe(1'000, -1), 0);
+  }
+
+  void separateClipsWritesOneFilePerClip() {
+    Cut();
+    Exporter e;
+    QVERIFY(Run(e, "sep.mp4",
+                {{"lossless", false}, {"separate", true}, {"srt", true}}));
+    const Probe p1 = ProbeFile(dir_.filePath("sep-clip-01.mp4"));
+    const Probe p2 = ProbeFile(dir_.filePath("sep-clip-02.mp4"));
+    QCOMPARE(p1.streams, 3);
+    QCOMPARE(p2.streams, 3);
+    QVERIFY2(qAbs(p1.seconds - 3.0) < 0.1,
+             qPrintable(QString::number(p1.seconds)));
+    QVERIFY2(qAbs(p2.seconds - 2.5) < 0.1,
+             qPrintable(QString::number(p2.seconds)));
+    QVERIFY(Read("sep-clip-01.srt").contains("first"));
+    QVERIFY(Read("sep-clip-02.srt")
+                .contains("00:00:00,500 --> 00:00:01,500\nsecond"));
+  }
+
+  void audioTrackSelectionAndRotation() {
+    Cut();
+    Exporter e;
+    e.probe(source_);
+    QTRY_VERIFY_WITH_TIMEOUT(e.keyframesReady(), 30'000);
+
+    // Lossless: keep track 1 only + 90 deg CW display rotation.
+    QVERIFY(Run(e, "rot_ll.mp4",
+                {{"lossless", true}, {"audioTrack", 1}, {"rotation", 90}}));
+    const Probe ll = ProbeFile(dir_.filePath("rot_ll.mp4"));
+    QCOMPARE(ll.streams, 2);
+    QCOMPARE(ll.rotation, -90);
+
+    // Lossless: strip audio completely.
+    QVERIFY(Run(e, "muted_ll.mp4", {{"lossless", true}, {"audioTrack", -2}}));
+    QCOMPARE(ProbeFile(dir_.filePath("muted_ll.mp4")).streams, 1);
+
+    // Re-encode: keep track 0 only + 90 deg CW transpose (320x240 -> 240x320).
+    QVERIFY(Run(e, "rot_re.mp4",
+                {{"lossless", false}, {"audioTrack", 0}, {"rotation", 90}}));
+    const Probe re = ProbeFile(dir_.filePath("rot_re.mp4"));
+    QCOMPARE(re.streams, 2);
+    QCOMPARE(re.width, 240);
+    QCOMPARE(re.height, 320);
+  }
+
+  void scaleQualityAndOverwriteOriginal() {
+    Cut();
+    Exporter e;
+    QVERIFY(Run(e, "scaled.mkv",
+                {{"lossless", false}, {"scaleHeight", 120}, {"quality", 1}}));
+    const Probe sc = ProbeFile(dir_.filePath("scaled.mkv"));
+    QCOMPARE(sc.width, 160);
+    QCOMPARE(sc.height, 120);
+
+    const QString target = dir_.filePath("overwrite_me.mp4");
+    QVERIFY(QFile::copy(source_.toLocalFile(), target));
+    const QUrl target_url = QUrl::fromLocalFile(target);
+    QSignalSpy about(&e, &Exporter::aboutToOverwrite);
+    QSignalSpy done(&e, &Exporter::finished);
+    QVERIFY(e.start(
+        target_url, target_url, &timeline_, nullptr,
+        {{"lossless", false}, {"audioTracks", 2}, {"overwrite", true}}));
+    QVERIFY(done.wait(60'000) && done.first().first().toBool());
+    QCOMPARE(about.size(), 1);
+    const Probe ow = ProbeFile(target);
+    QVERIFY2(qAbs(ow.seconds - 5.5) < 0.1,
+             qPrintable(QString::number(ow.seconds)));
   }
 
   // Ends the slots section so moc won't run these as tests.

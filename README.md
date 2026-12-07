@@ -3,7 +3,7 @@
 Desktop video cutter with local speech-to-text captions.
 
 - Split, trim, and cut ranges on a timeline with undo and redo. Playback skips cut sections.
-- Export with lossless stream copy (clip starts snap to keyframes) or frame-exact re-encoding via x264 or NVIDIA NVENC (H.264, HEVC, AV1). Both modes keep every audio track.
+- Export with lossless stream copy (clip starts snap to keyframes) or frame-exact re-encoding via x264 or NVIDIA NVENC (H.264, HEVC, AV1). Export supports merged or separate clip files, audio track selection, and 90°/180°/270° rotation.
 - Transcribe one audio track or a mix of all tracks on your GPU with Vulkan using Whisper, NVIDIA Parakeet, or Qwen3-ASR. Edit captions in the app and export them as a subtitle track, burned in, or as `.srt`/`.vtt` files.
 
 ## Models
@@ -46,6 +46,7 @@ Run `bash scripts/fetch-transcribe.sh` to download and verify the runtime. In th
 | `Space` | Play or pause |
 | `0`–`9` | Jump to 0%–90% of the video |
 | `Left` / `Right` | Seek 1 s (`Shift` 5 s, `Alt` 0.2 s) |
+| `Ctrl+Left` / `Ctrl+Right` | Jump to previous or next keyframe |
 | `[` / `]` | Jump to previous or next clip edge |
 | `S` | Split clip at playhead |
 | `X` / `Delete` / `Backspace` | Remove clip or restore a cut |

@@ -129,12 +129,27 @@ ApplicationWindow {
         onAccepted: win.open(selectedFile)
     }
 
+    readonly property var audioTrackLabels: player.audioTracks.map((t, i) => {
+        const title = t.stringValue(MediaMetaData.Title);
+        return title ? title : "Audio " + (i + 1);
+    })
+
     ExportDialog {
         id: exportDialog
         source: player.source
         timeline: timeline
         audioTracks: player.audioTracks.length
+        audioTrackLabels: win.audioTrackLabels
+        sourceHeight: {
+            const r = player.metaData.value(MediaMetaData.Resolution);
+            return r && r.width > 0 && r.height > 0 ? Math.min(r.width, r.height) : 0;
+        }
         captions: transcriber.captions
+        onAboutToOverwrite: {
+            player.stop();
+            player.source = "";
+        }
+        onOverwritten: file => win.open(file)
     }
 
     Settings {
@@ -169,6 +184,22 @@ ApplicationWindow {
     Shortcut { sequence: "Shift+Right"; enabled: win.editing; onActivated: win.seekBy(5000) }
     Shortcut { sequence: "Alt+Left"; enabled: win.editing; onActivated: win.seekBy(-200) }
     Shortcut { sequence: "Alt+Right"; enabled: win.editing; onActivated: win.seekBy(200) }
+    Shortcut {
+        sequence: "Ctrl+Left"
+        enabled: win.editing
+        onActivated: {
+            player.pause();
+            player.position = exportDialog.stepKeyframe(player.position, -1);
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Right"
+        enabled: win.editing
+        onActivated: {
+            player.pause();
+            player.position = exportDialog.stepKeyframe(player.position, 1);
+        }
+    }
     Shortcut { sequence: "["; enabled: win.editing; onActivated: player.position = timeline.edgeBefore(player.position) }
     Shortcut { sequence: "]"; enabled: win.editing; onActivated: player.position = timeline.edgeAfter(player.position) }
     Shortcut { sequence: "M"; autoRepeat: false; enabled: !win.overlayOpen && !win.typing; onActivated: prefs.muted = !prefs.muted }
@@ -328,8 +359,9 @@ ApplicationWindow {
                     }
                 }
 
-                // Transport: time | -5s play +5s | track, volume, kept length.
+                // Transport: time + speed | -5s play +5s | track, volume, kept length.
                 Item {
+                    id: transport
                     Layout.fillWidth: true
                     implicitHeight: 56
                     enabled: win.loaded
@@ -339,19 +371,68 @@ ApplicationWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 6
                         Text {
+                            anchors.verticalCenter: parent.verticalCenter
                             text: win.fmt(player.position)
                             color: Theme.text
                             font.family: Theme.mono
                             font.pixelSize: 12
                         }
                         Text {
+                            anchors.verticalCenter: parent.verticalCenter
                             text: "/ " + win.fmt(player.duration)
                             color: Theme.faint
                             font.family: Theme.mono
                             font.pixelSize: 12
                         }
+                        Rectangle {
+                            id: speedBar
+                            visible: transport.width >= 820
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: speedRow.implicitWidth + 2
+                            height: 22
+                            radius: Theme.radius
+                            color: Theme.divider
+                            clip: true
+
+                            Row {
+                                id: speedRow
+                                anchors.centerIn: parent
+                                spacing: 0
+                                Repeater {
+                                    model: win.playbackSpeeds
+                                    delegate: Rectangle {
+                                        id: speedSeg
+                                        required property real modelData
+                                        required property int index
+                                        readonly property bool active: win.playbackSpeed === modelData
+                                        width: speedLabel.implicitWidth + 8
+                                        height: 20
+                                        color: active ? Theme.accent : (segHover.hovered ? Theme.fieldHover : Theme.field)
+                                        Rectangle {
+                                            visible: speedSeg.index > 0 && !speedSeg.active && win.playbackSpeed !== win.playbackSpeeds[speedSeg.index - 1]
+                                            anchors.left: parent.left
+                                            anchors.top: parent.top
+                                            anchors.bottom: parent.bottom
+                                            width: 1
+                                            color: Theme.divider
+                                        }
+                                        Text {
+                                            id: speedLabel
+                                            anchors.centerIn: parent
+                                            text: speedSeg.modelData + "x"
+                                            color: speedSeg.active ? Theme.textBright : (segHover.hovered ? Theme.text : Theme.textDim)
+                                            font.family: Theme.mono
+                                            font.pixelSize: 10
+                                            font.weight: speedSeg.active ? Font.DemiBold : Font.Normal
+                                        }
+                                        HoverHandler { id: segHover; cursorShape: Qt.PointingHandCursor }
+                                        TapHandler { onTapped: win.playbackSpeed = speedSeg.modelData }
+                                    }
+                                }
+                            }
+                        }
                         Btn {
-                            visible: win.playbackSpeed !== 1.0
+                            visible: !speedBar.visible && win.playbackSpeed !== 1.0
                             kind: "ghost"
                             mono: true
                             text: win.playbackSpeed + "x"
@@ -426,10 +507,7 @@ ApplicationWindow {
                             width: 104
                             implicitHeight: 28
                             anchors.verticalCenter: parent.verticalCenter
-                            model: player.audioTracks.map((t, i) => {
-                                const title = t.stringValue(MediaMetaData.Title);
-                                return title ? title : "Audio " + (i + 1);
-                            })
+                            model: win.audioTrackLabels
                             currentIndex: player.activeAudioTrack
                             onActivated: index => player.activeAudioTrack = index
                         }
@@ -529,6 +607,7 @@ ApplicationWindow {
                 source: player.source
                 audioTrack: player.activeAudioTrack
                 captions: transcriber.captions
+                keyframes: exportDialog.keyframes
                 onSeek: ms => player.position = ms
             }
         }
@@ -580,6 +659,7 @@ ApplicationWindow {
                         { keys: "← / →", action: "Move playhead 1 s" },
                         { keys: win.isMac ? "⇧← / ⇧→" : "Shift ← / →", action: "Move playhead 5 s" },
                         { keys: win.isMac ? "⌥← / ⌥→" : "Alt ← / →", action: "Move playhead 0.2 s" },
+                        { keys: win.isMac ? "⌘← / ⌘→" : "Ctrl ← / →", action: "Previous / next keyframe" },
                         { keys: "[ / ]", action: "Previous / next clip edge" },
                         { keys: "S", action: "Split clip at playhead" },
                         { keys: win.isMac ? "X / ⌫" : "X / Del / ⌫", action: "Remove clip or restore cut" },

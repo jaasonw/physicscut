@@ -12,16 +12,44 @@ Popup {
     required property url source
     required property Timeline timeline
     required property int audioTracks
+    property var audioTrackLabels: []
+    property int sourceHeight: 0
     required property CaptionList captions
 
+    signal aboutToOverwrite()
+    signal overwritten(url file)
+
+    readonly property alias keyframes: exporter.keyframes
+    function stepKeyframe(ms, direction) { return exporter.stepKeyframe(ms, direction); }
+
     property bool lossless: true
+    property bool separate: false
+    property bool overwrite: false
+    property string format: "mp4"
+    property int scaleHeight: 0
+    property int quality: 0
+    property int audioTrack: -1
+    property int rotation: 0
     property url output
     property url saved
+    property int savedClips: 0
+
+    readonly property var heights: [1080, 720].filter(h => sourceHeight === 0 || h < sourceHeight)
+    readonly property int clipCount: {
+        const cs = timeline.clips;
+        let n = 0, prevEnd = -1;
+        for (const c of cs) {
+            if (c.start !== prevEnd) n++;
+            prevEnd = c.end;
+        }
+        return n;
+    }
+    readonly property bool canOverwrite: !(clipCount > 1 && separate)
 
     modal: true
     anchors.centerIn: Overlay.overlay
-    width: 520
-    padding: 24
+    width: 540
+    padding: 20
     closePolicy: exporter.busy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     background: Rectangle {
@@ -33,15 +61,22 @@ Popup {
     function suggest() {
         const s = source.toString();
         const dot = s.lastIndexOf(".");
-        const ext = lossless && dot > s.lastIndexOf("/") ? s.slice(dot) : ".mp4";
-        return (dot > s.lastIndexOf("/") ? s.slice(0, dot) : s) + "-cut" + ext;
+        const stem = dot > s.lastIndexOf("/") ? s.slice(0, dot) : s;
+        return stem + "-cut." + format;
     }
     function localPath(u) { return decodeURIComponent(u.toString().replace(/^file:\/{3}/, "")); }
 
     onOpened: {
         saved = "";
+        savedClips = 0;
+        rotation = 0;
+        overwrite = false;
+        if (audioTrack >= audioTracks) audioTrack = -1;
+        if (clipCount <= 1) separate = false;
+        if (scaleHeight > 0 && heights.indexOf(scaleHeight) < 0) scaleHeight = 0;
         output = suggest();
     }
+    onFormatChanged: if (!exporter.busy) output = suggest()
     onLosslessChanged: if (!exporter.busy) output = suggest()
 
     Settings {
@@ -53,11 +88,19 @@ Popup {
         property alias vtt: vttBox.checked
         property alias names: namesBox.checked
         property alias encoder: encoderBox.currentIndex
+        property alias quality: dlg.quality
+        property alias format: dlg.format
     }
 
     Exporter {
         id: exporter
-        onFinished: (ok, out) => { if (ok) dlg.saved = out; }
+        onAboutToOverwrite: dlg.aboutToOverwrite()
+        onFinished: (ok, out) => {
+            if (ok) {
+                dlg.saved = out;
+                if (dlg.overwrite) dlg.overwritten(out);
+            }
+        }
     }
     // Probe ahead of time so the snap note is ready when the dialog opens.
     Connections {
@@ -75,60 +118,151 @@ Popup {
     }
 
     contentItem: ColumnLayout {
-        spacing: 16
+        spacing: 12
 
         Label {
             text: "Export"
             color: Theme.text
-            font.pixelSize: 20
+            font.pixelSize: 18
             font.weight: Font.DemiBold
         }
 
-        RowLayout {
-            spacing: 0
-            Repeater {
-                model: [{ label: "Lossless", value: true }, { label: "Re-encode", value: false }]
-                delegate: Btn {
-                    required property var modelData
-                    required property int index
-                    text: modelData.label
-                    primary: dlg.lossless === modelData.value
-                    enabled: !exporter.busy
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 2
+            columnSpacing: 14
+            rowSpacing: 8
+            enabled: !exporter.busy
+
+            Label { text: "Lossless cut"; color: Theme.textDim; Layout.alignment: Qt.AlignVCenter }
+            Row {
+                spacing: 6
+                Btn {
+                    text: "On"
+                    primary: dlg.lossless
                     onClicked: {
-                        dlg.lossless = modelData.value;
-                        if (dlg.lossless) burnBox.checked = false;
+                        dlg.lossless = true;
+                        dlg.scaleHeight = 0;
+                        burnBox.checked = false;
                     }
-                    Layout.preferredWidth: 120
+                }
+                Btn {
+                    text: "Off"
+                    primary: !dlg.lossless
+                    onClicked: dlg.lossless = false
                 }
             }
-        }
 
-        Label {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            color: Theme.muted
-            text: {
-                if (dlg.timeline.clips.length === 0)
-                    return "Nothing to export: every part is cut.";
-                if (!dlg.lossless)
-                    return "Frame exact. Slower, and quality depends on the encoder.";
-                if (!exporter.keyframesReady)
-                    return "Fast, no quality loss. Reading keyframes...";
-                const snap = exporter.maxSnap(dlg.timeline);
-                return snap > 0
-                    ? "Fast, no quality loss. Clip starts move back to the previous keyframe, up to " + (snap / 1000).toFixed(2) + " s earlier."
-                    : "Fast, no quality loss. Every clip already starts on a keyframe.";
+            Label { visible: dlg.clipCount > 1; text: "Clips"; color: Theme.textDim; Layout.alignment: Qt.AlignVCenter }
+            Row {
+                visible: dlg.clipCount > 1
+                spacing: 6
+                Btn { text: "Merge"; primary: !dlg.separate; onClicked: dlg.separate = false }
+                Btn {
+                    text: "Separate (" + dlg.clipCount + ")"
+                    primary: dlg.separate
+                    onClicked: {
+                        dlg.separate = true;
+                        dlg.overwrite = false;
+                    }
+                }
             }
-        }
 
-        Select {
-            id: encoderBox
-            visible: !dlg.lossless
-            enabled: !exporter.busy
-            Layout.fillWidth: true
-            model: exporter.encoders
-            textRole: "label"
-            valueRole: "name"
+            Label { text: "Format"; color: dlg.overwrite ? Theme.faint : Theme.textDim; Layout.alignment: Qt.AlignVCenter }
+            Row {
+                spacing: 6
+                enabled: !dlg.overwrite
+                Btn { text: "MP4"; primary: dlg.format === "mp4"; onClicked: dlg.format = "mp4" }
+                Btn { text: "MKV"; primary: dlg.format === "mkv"; onClicked: dlg.format = "mkv" }
+            }
+
+            Label { text: "Resolution"; color: Theme.textDim; Layout.alignment: Qt.AlignVCenter }
+            Row {
+                spacing: 6
+                Btn { text: "Original"; primary: dlg.scaleHeight === 0; onClicked: dlg.scaleHeight = 0 }
+                Repeater {
+                    model: dlg.heights
+                    delegate: Btn {
+                        required property int modelData
+                        text: modelData + "p"
+                        primary: dlg.scaleHeight === modelData
+                        onClicked: {
+                            dlg.scaleHeight = modelData;
+                            dlg.lossless = false;
+                        }
+                    }
+                }
+            }
+
+            Label {
+                visible: dlg.audioTracks > 0
+                text: "Audio"
+                color: Theme.textDim
+                Layout.alignment: Qt.AlignTop
+                Layout.topMargin: 6
+            }
+            Flow {
+                visible: dlg.audioTracks > 0
+                Layout.fillWidth: true
+                spacing: 6
+                Btn {
+                    text: dlg.audioTracks > 1 ? "All" : "Keep"
+                    primary: dlg.audioTrack === -1
+                    onClicked: dlg.audioTrack = -1
+                }
+                Repeater {
+                    model: dlg.audioTracks > 1 ? dlg.audioTracks : 0
+                    delegate: Btn {
+                        required property int index
+                        text: dlg.audioTrackLabels[index] || ("Track " + (index + 1))
+                        primary: dlg.audioTrack === index
+                        onClicked: dlg.audioTrack = index
+                    }
+                }
+                Btn { text: "Remove"; primary: dlg.audioTrack === -2; onClicked: dlg.audioTrack = -2 }
+            }
+
+            Label { text: "Rotate"; color: Theme.textDim; Layout.alignment: Qt.AlignVCenter }
+            Row {
+                spacing: 6
+                Repeater {
+                    model: [0, 90, 180, 270]
+                    delegate: Btn {
+                        required property int modelData
+                        mono: true
+                        text: modelData + "°"
+                        primary: dlg.rotation === modelData
+                        onClicked: dlg.rotation = modelData
+                    }
+                }
+            }
+
+            Label { text: "Quality"; color: dlg.lossless ? Theme.faint : Theme.textDim; Layout.alignment: Qt.AlignVCenter }
+            Row {
+                spacing: 6
+                enabled: !dlg.lossless
+                opacity: enabled ? 1 : 0.45
+                Repeater {
+                    model: [{ label: "High", step: 0 }, { label: "Medium", step: 1 }, { label: "Small", step: 2 }]
+                    delegate: Btn {
+                        required property var modelData
+                        text: modelData.label
+                        primary: !dlg.lossless && dlg.quality === modelData.step
+                        onClicked: dlg.quality = modelData.step
+                    }
+                }
+            }
+
+            Label { text: "Encoder"; color: dlg.lossless ? Theme.faint : Theme.textDim; Layout.alignment: Qt.AlignVCenter }
+            Select {
+                id: encoderBox
+                enabled: !dlg.lossless
+                opacity: enabled ? 1 : 0.45
+                Layout.fillWidth: true
+                model: exporter.encoders
+                textRole: "label"
+                valueRole: "name"
+            }
         }
 
         ColumnLayout {
@@ -162,6 +296,7 @@ Popup {
         }
 
         RowLayout {
+            visible: !dlg.overwrite
             spacing: 8
             Layout.fillWidth: true
             TextField {
@@ -176,6 +311,15 @@ Popup {
                 background: Rectangle { radius: Theme.radius; color: Theme.field; implicitHeight: 32 }
             }
             Btn { text: "Browse"; enabled: !exporter.busy; onClicked: saveDialog.open() }
+        }
+
+        Label {
+            visible: dlg.overwrite
+            Layout.fillWidth: true
+            text: "WARNING: Original file will be overwritten, this cannot be undone."
+            wrapMode: Text.Wrap
+            color: Theme.errorText
+            font.pixelSize: 11
         }
 
         ProgressBar {
@@ -209,7 +353,9 @@ Popup {
         Label {
             visible: dlg.saved.toString() !== ""
             Layout.fillWidth: true
-            text: "Saved " + dlg.localPath(dlg.saved)
+            text: dlg.savedClips > 1
+                ? "Saved " + dlg.savedClips + " clips (first: " + dlg.localPath(dlg.saved) + ")"
+                : "Saved " + dlg.localPath(dlg.saved)
             wrapMode: Text.Wrap
             color: Theme.okText
             padding: 8
@@ -219,6 +365,13 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
+            Check {
+                id: overwriteBox
+                text: "Overwrite original"
+                enabled: !exporter.busy && dlg.canOverwrite
+                checked: dlg.overwrite
+                onToggled: dlg.overwrite = checked
+            }
             Item { Layout.fillWidth: true }
             Btn {
                 visible: dlg.saved.toString() !== ""
@@ -238,10 +391,18 @@ Popup {
                 enabled: !exporter.busy
                 onClicked: {
                     dlg.saved = "";
+                    const splitOut = dlg.clipCount > 1 && dlg.separate;
+                    dlg.savedClips = splitOut ? dlg.clipCount : 1;
                     exporter.start(dlg.source, dlg.output, dlg.timeline, dlg.captions, {
                         lossless: dlg.lossless,
                         encoder: encoderBox.currentValue ?? "libx264",
                         audioTracks: dlg.audioTracks,
+                        audioTrack: dlg.audioTrack,
+                        rotation: dlg.rotation,
+                        scaleHeight: dlg.lossless ? 0 : dlg.scaleHeight,
+                        quality: dlg.quality,
+                        separate: splitOut,
+                        overwrite: dlg.canOverwrite && dlg.overwrite,
                         soft: softBox.checked,
                         burn: burnBox.checked,
                         srt: srtBox.checked,

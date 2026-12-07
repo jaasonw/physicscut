@@ -26,6 +26,9 @@ Item {
             compare(dlg.output.toString(), "file:///C:/videos/clip.final-cut.mp4");
             dlg.lossless = false;
             compare(dlg.output.toString(), "file:///C:/videos/clip.final-cut.mp4");
+            dlg.format = "mkv";
+            compare(dlg.output.toString(), "file:///C:/videos/clip.final-cut.mkv");
+            dlg.format = "mp4";
             dlg.close();
         }
     }
