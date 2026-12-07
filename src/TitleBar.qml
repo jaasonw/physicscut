@@ -14,6 +14,7 @@ Rectangle {
     property bool canExport: false
     signal undo()
     signal redo()
+    signal toggleHelp()
     signal openFile()
     signal exportFile()
 
@@ -86,6 +87,7 @@ Rectangle {
             spacing: 6
             Btn { kind: "ghost"; text: "Undo"; enabled: bar.canUndo; onClicked: bar.undo() }
             Btn { kind: "ghost"; text: "Redo"; enabled: bar.canRedo; onClicked: bar.redo() }
+            Btn { kind: "ghost"; mono: true; text: "?"; onClicked: bar.toggleHelp() }
             Rectangle {
                 implicitWidth: 1
                 implicitHeight: 18

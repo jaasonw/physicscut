@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
@@ -10,6 +11,14 @@ ApplicationWindow {
 
     required property url initialFile
     readonly property bool loaded: player.source.toString() !== ""
+    readonly property bool isMac: Qt.platform.os === "osx"
+    property bool helpVisible: false
+    property real playbackSpeed: 1.0
+    readonly property var playbackSpeeds: [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+    readonly property bool typing: activeFocusItem !== null
+        && (activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit)
+    readonly property bool overlayOpen: helpVisible || exportDialog.opened
+    readonly property bool editing: loaded && !overlayOpen && !typing
 
     width: 1320
     height: 860
@@ -73,12 +82,18 @@ ApplicationWindow {
     function seekBy(ms) {
         player.position = Math.min(Math.max(0, player.position + ms), player.duration);
     }
+    function stepPlaybackSpeed(delta) {
+        let i = playbackSpeeds.indexOf(playbackSpeed);
+        if (i < 0) i = playbackSpeeds.indexOf(1.0);
+        playbackSpeed = playbackSpeeds[Math.max(0, Math.min(playbackSpeeds.length - 1, i + delta))];
+    }
 
     Component.onCompleted: if (initialFile.toString() !== "") open(initialFile)
 
     MediaPlayer {
         id: player
         videoOutput: video
+        playbackRate: win.playbackSpeed
         // Slider position is perceptual; the output wants linear gain. A cubic
         // curve is the usual fit (QtAudio.convertVolume isn't exposed to QML).
         audioOutput: AudioOutput {
@@ -122,17 +137,6 @@ ApplicationWindow {
         captions: transcriber.captions
     }
 
-    Shortcut { sequence: "Ctrl+O"; onActivated: openDialog.open() }
-    Shortcut { sequence: "Ctrl+S"; enabled: win.loaded; onActivated: exportDialog.open() }
-    Shortcut { sequence: "Space"; enabled: win.loaded; onActivated: win.togglePlay() }
-    Shortcut { sequence: "Left"; enabled: win.loaded; onActivated: win.seekBy(-1000) }
-    Shortcut { sequence: "Right"; enabled: win.loaded; onActivated: win.seekBy(1000) }
-    Shortcut { sequence: "Shift+Left"; enabled: win.loaded; onActivated: win.seekBy(-5000) }
-    Shortcut { sequence: "Shift+Right"; enabled: win.loaded; onActivated: win.seekBy(5000) }
-    Shortcut { sequence: "Alt+Left"; enabled: win.loaded; onActivated: win.seekBy(-200) }
-    Shortcut { sequence: "Alt+Right"; enabled: win.loaded; onActivated: win.seekBy(200) }
-    Shortcut { sequence: "["; enabled: win.loaded; onActivated: player.position = timeline.edgeBefore(player.position) }
-    Shortcut { sequence: "]"; enabled: win.loaded; onActivated: player.position = timeline.edgeAfter(player.position) }
     Settings {
         id: prefs
         category: "player"
@@ -144,17 +148,46 @@ ApplicationWindow {
         prefs.muted = false;
     }
 
-    Shortcut { sequence: "M"; onActivated: prefs.muted = !prefs.muted }
-    Shortcut { sequence: "Up"; onActivated: win.nudgeVolume(0.05) }
-    Shortcut { sequence: "Down"; onActivated: win.nudgeVolume(-0.05) }
-    Shortcut { sequence: "S"; enabled: win.loaded; onActivated: timeline.split(player.position) }
-    Shortcut { sequence: "Z"; enabled: win.loaded; onActivated: timelineBar.toggleZoom() }
-    Shortcut { sequence: "C"; enabled: win.loaded; onActivated: transcriber.captions.insertAt(player.position, player.duration) }
-    Shortcut { sequences: ["X", StandardKey.Delete]; enabled: win.loaded; onActivated: win.removeOrRestore() }
-    Shortcut { sequence: "I"; enabled: win.loaded; onActivated: win.trimToPlayhead(true) }
-    Shortcut { sequence: "O"; enabled: win.loaded; onActivated: win.trimToPlayhead(false) }
-    Shortcut { sequences: [StandardKey.Undo]; enabled: history.canUndo; onActivated: history.undo() }
-    Shortcut { sequences: ["Ctrl+Y", "Ctrl+Shift+Z"]; enabled: history.canRedo; onActivated: history.redo() }
+    // 0-9 jump to 0%-90% of the video.
+    Instantiator {
+        model: 10
+        delegate: Shortcut {
+            required property int index
+            sequence: index.toString()
+            autoRepeat: false
+            enabled: win.editing
+            onActivated: player.position = Math.round(player.duration * index / 10)
+        }
+    }
+
+    Shortcut { sequence: "Ctrl+O"; enabled: !win.overlayOpen; onActivated: openDialog.open() }
+    Shortcut { sequence: "Ctrl+S"; enabled: win.loaded && !win.overlayOpen; onActivated: exportDialog.open() }
+    Shortcut { sequence: "Space"; enabled: win.editing; onActivated: win.togglePlay() }
+    Shortcut { sequence: "Left"; enabled: win.editing; onActivated: win.seekBy(-1000) }
+    Shortcut { sequence: "Right"; enabled: win.editing; onActivated: win.seekBy(1000) }
+    Shortcut { sequence: "Shift+Left"; enabled: win.editing; onActivated: win.seekBy(-5000) }
+    Shortcut { sequence: "Shift+Right"; enabled: win.editing; onActivated: win.seekBy(5000) }
+    Shortcut { sequence: "Alt+Left"; enabled: win.editing; onActivated: win.seekBy(-200) }
+    Shortcut { sequence: "Alt+Right"; enabled: win.editing; onActivated: win.seekBy(200) }
+    Shortcut { sequence: "["; enabled: win.editing; onActivated: player.position = timeline.edgeBefore(player.position) }
+    Shortcut { sequence: "]"; enabled: win.editing; onActivated: player.position = timeline.edgeAfter(player.position) }
+    Shortcut { sequence: "M"; autoRepeat: false; enabled: !win.overlayOpen && !win.typing; onActivated: prefs.muted = !prefs.muted }
+    Shortcut { sequence: "Up"; enabled: !win.overlayOpen && !win.typing; onActivated: win.nudgeVolume(0.05) }
+    Shortcut { sequence: "Down"; enabled: !win.overlayOpen && !win.typing; onActivated: win.nudgeVolume(-0.05) }
+    Shortcut { sequence: "-"; enabled: win.editing; onActivated: win.stepPlaybackSpeed(-1) }
+    Shortcut { sequences: ["=", "+"]; enabled: win.editing; onActivated: win.stepPlaybackSpeed(1) }
+    Shortcut { sequence: "S"; autoRepeat: false; enabled: win.editing; onActivated: timeline.split(player.position) }
+    Shortcut { sequence: "Z"; autoRepeat: false; enabled: win.editing; onActivated: timelineBar.toggleZoom() }
+    Shortcut { sequence: "C"; autoRepeat: false; enabled: win.editing; onActivated: transcriber.captions.insertAt(player.position, player.duration) }
+    Shortcut { sequences: ["X", StandardKey.Delete, "Backspace"]; autoRepeat: false; enabled: win.editing; onActivated: win.removeOrRestore() }
+    // Matches omacut's Ctrl+Space / Ctrl+Shift+Space (Alt on macOS) while keeping I / O.
+    Shortcut { sequences: win.isMac ? ["Alt+Space", "Ctrl+Space", "I"] : ["Ctrl+Space", "I"]; autoRepeat: false; enabled: win.editing; onActivated: win.trimToPlayhead(true) }
+    Shortcut { sequences: win.isMac ? ["Alt+Shift+Space", "Ctrl+Shift+Space", "O"] : ["Ctrl+Shift+Space", "O"]; autoRepeat: false; enabled: win.editing; onActivated: win.trimToPlayhead(false) }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: !win.overlayOpen && !win.typing && history.canUndo; onActivated: history.undo() }
+    Shortcut { sequences: win.isMac ? ["Ctrl+Shift+Z"] : ["Ctrl+Shift+Z", "Ctrl+Y"]; enabled: !win.overlayOpen && !win.typing && history.canRedo; onActivated: history.redo() }
+    Shortcut { sequences: win.isMac ? ["Q", "Ctrl+Q"] : ["Q"]; autoRepeat: false; enabled: !win.overlayOpen && !win.typing; onActivated: win.close() }
+    Shortcut { sequence: "?"; autoRepeat: false; enabled: !exportDialog.opened && !win.typing; onActivated: win.helpVisible = !win.helpVisible }
+    Shortcut { sequence: "Escape"; enabled: win.helpVisible; onActivated: win.helpVisible = false }
 
     ColumnLayout {
         anchors.fill: parent
@@ -169,6 +202,7 @@ ApplicationWindow {
             canExport: win.loaded
             onUndo: history.undo()
             onRedo: history.redo()
+            onToggleHelp: win.helpVisible = !win.helpVisible
             onOpenFile: openDialog.open()
             onExportFile: exportDialog.open()
         }
@@ -315,6 +349,15 @@ ApplicationWindow {
                             color: Theme.faint
                             font.family: Theme.mono
                             font.pixelSize: 12
+                        }
+                        Btn {
+                            visible: win.playbackSpeed !== 1.0
+                            kind: "ghost"
+                            mono: true
+                            text: win.playbackSpeed + "x"
+                            implicitHeight: 24
+                            anchors.verticalCenter: parent.verticalCenter
+                            onClicked: win.playbackSpeed = 1.0
                         }
                     }
 
@@ -487,6 +530,90 @@ ApplicationWindow {
                 audioTrack: player.activeAudioTrack
                 captions: transcriber.captions
                 onSeek: ms => player.position = ms
+            }
+        }
+    }
+
+    // Keyboard shortcuts quick reference (toggled by ? or the title bar button).
+    Rectangle {
+        id: helpOverlay
+        objectName: "helpOverlay"
+        visible: win.helpVisible
+        anchors.fill: parent
+        z: 10
+        color: "#99000000"
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: win.helpVisible = false
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: helpColumn.width + 56
+            height: helpColumn.height + 44
+            radius: 8
+            color: Theme.panel
+            border.width: 1
+            border.color: Theme.outline
+
+            MouseArea { anchors.fill: parent }
+
+            Column {
+                id: helpColumn
+                anchors.centerIn: parent
+                spacing: 6
+
+                Text {
+                    text: "Keyboard shortcuts"
+                    color: Theme.text
+                    font.family: Theme.sans
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
+                    bottomPadding: 8
+                }
+
+                Repeater {
+                    model: [
+                        { keys: "Space", action: "Play / pause" },
+                        { keys: "0–9", action: "Jump to 0%–90% of the video" },
+                        { keys: "← / →", action: "Move playhead 1 s" },
+                        { keys: win.isMac ? "⇧← / ⇧→" : "Shift ← / →", action: "Move playhead 5 s" },
+                        { keys: win.isMac ? "⌥← / ⌥→" : "Alt ← / →", action: "Move playhead 0.2 s" },
+                        { keys: "[ / ]", action: "Previous / next clip edge" },
+                        { keys: "S", action: "Split clip at playhead" },
+                        { keys: win.isMac ? "X / ⌫" : "X / Del / ⌫", action: "Remove clip or restore cut" },
+                        { keys: win.isMac ? "⌥Space / I" : "Ctrl Space / I", action: "Clip start to playhead" },
+                        { keys: win.isMac ? "⇧⌥Space / O" : "Ctrl Shift Space / O", action: "Clip end to playhead" },
+                        { keys: win.isMac ? "⌘Z" : "Ctrl Z", action: win.isMac ? "Undo (⇧⌘Z redo)" : "Undo (Ctrl Shift Z / Ctrl Y redo)" },
+                        { keys: "Z", action: "Zoom timeline (Ctrl+wheel zoom, wheel scroll)" },
+                        { keys: "C", action: "Add caption at playhead" },
+                        { keys: "M", action: "Mute / unmute (↑ / ↓ volume)" },
+                        { keys: "- / +", action: "Slower / faster playback" },
+                        { keys: win.isMac ? "⌘O" : "Ctrl O", action: "Open a video" },
+                        { keys: win.isMac ? "⌘S" : "Ctrl S", action: "Export" },
+                        { keys: win.isMac ? "⌘Q / Q" : "Q", action: "Quit" },
+                        { keys: "?", action: "Show these shortcuts" }
+                    ]
+                    delegate: Row {
+                        required property var modelData
+                        spacing: 18
+                        Text {
+                            width: 148
+                            horizontalAlignment: Text.AlignRight
+                            text: modelData.keys
+                            color: Theme.accent
+                            font.family: Theme.mono
+                            font.pixelSize: 12
+                        }
+                        Text {
+                            text: modelData.action
+                            color: Theme.textSoft
+                            font.family: Theme.sans
+                            font.pixelSize: 13
+                        }
+                    }
+                }
             }
         }
     }

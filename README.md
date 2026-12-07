@@ -44,15 +44,22 @@ Run `bash scripts/fetch-transcribe.sh` to download and verify the runtime. In th
 | Key | Action |
 | --- | --- |
 | `Space` | Play or pause |
+| `0`–`9` | Jump to 0%–90% of the video |
 | `Left` / `Right` | Seek 1 s (`Shift` 5 s, `Alt` 0.2 s) |
-| `S` | Split at playhead |
-| `X` / `Delete` | Remove range or restore a cut |
-| `I` / `O` | Trim clip start or end to playhead |
-| `[` / `]` | Jump to previous or next edge |
+| `[` / `]` | Jump to previous or next clip edge |
+| `S` | Split clip at playhead |
+| `X` / `Delete` / `Backspace` | Remove clip or restore a cut |
+| `Ctrl+Space` (`I`) | Trim clip start to playhead (`Alt+Space` on macOS) |
+| `Ctrl+Shift+Space` (`O`) | Trim clip end to playhead (`Alt+Shift+Space` on macOS) |
+| `Ctrl+Z` / `Ctrl+Shift+Z` (`Ctrl+Y`) | Undo / redo |
 | `Z` | Zoom timeline around playhead (`Ctrl+wheel` zooms at cursor, `wheel` scrolls) |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
-| `Ctrl+O` | Open file |
+| `C` | Add caption at playhead |
+| `M` / `Up` / `Down` | Mute or adjust volume |
+| `-` / `+` | Slower or faster playback |
+| `Ctrl+O` | Open video |
 | `Ctrl+S` | Export |
+| `Q` | Quit |
+| `?` | Show shortcut reference |
 
 ## Building (Windows, MSYS2)
 
