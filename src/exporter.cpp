@@ -25,13 +25,15 @@ QStringList ToQt(const std::vector<std::string>& args) {
 }
 
 // Captions moved onto the output timeline, optionally with speaker names.
-std::vector<pbsub::Caption> OutputCaptions(
-    const CaptionList* captions, const std::vector<pbsub::Range>& out_clips,
-    bool names) {
+std::vector<physicscut::Caption> OutputCaptions(
+    const CaptionList* captions,
+    const std::vector<physicscut::Range>& out_clips, bool names) {
   if (captions == nullptr) return {};
-  auto out = pbsub::Remap(captions->items(), out_clips);
-  std::erase_if(out, [](const pbsub::Caption& c) { return c.text.empty(); });
-  return names ? pbsub::WithSpeakerNames(out, captions->speakerNames()) : out;
+  auto out = physicscut::Remap(captions->items(), out_clips);
+  std::erase_if(out,
+                [](const physicscut::Caption& c) { return c.text.empty(); });
+  return names ? physicscut::WithSpeakerNames(out, captions->speakerNames())
+               : out;
 }
 
 }  // namespace
@@ -39,8 +41,8 @@ std::vector<pbsub::Caption> OutputCaptions(
 Exporter::Exporter(QObject* parent) : QObject(parent) {
   connect(&probe_, &QProcess::finished, this, [this](int code) {
     if (code == 0) {
-      keyframes_ =
-          pbsub::ParseKeyframes(probe_.readAllStandardOutput().toStdString());
+      keyframes_ = physicscut::ParseKeyframes(
+          probe_.readAllStandardOutput().toStdString());
     }
     probed_ = true;  // even when empty: no keyframes means no snapping
     emit stateChanged();
@@ -48,7 +50,7 @@ Exporter::Exporter(QObject* parent) : QObject(parent) {
   connect(&run_, &QProcess::readyReadStandardOutput, this, [this] {
     while (run_.canReadLine()) {
       const QByteArray line = run_.readLine().trimmed();
-      if (const auto ms = pbsub::ParseProgress(line.toStdString());
+      if (const auto ms = physicscut::ParseProgress(line.toStdString());
           ms && total_ > 0) {
         progress_ = std::min(
             1.0, static_cast<double>(*ms) / static_cast<double>(total_));
@@ -69,7 +71,7 @@ Exporter::Exporter(QObject* parent) : QObject(parent) {
 
 QVariantList Exporter::encoders() {
   QVariantList out;
-  for (const pbsub::Encoder& e : pbsub::kEncoders) {
+  for (const physicscut::Encoder& e : physicscut::kEncoders) {
     out.append(QVariantMap{
         {"name", QString::fromUtf8(e.name.data(),
                                    static_cast<qsizetype>(e.name.size()))},
@@ -98,8 +100,8 @@ void Exporter::probe(const QUrl& source) {
 
 qint64 Exporter::maxSnap(Timeline* timeline) const {
   if (timeline == nullptr) return 0;
-  return pbsub::MaxSnap(pbsub::MergeTouching(timeline->edit().clips()),
-                        keyframes_);
+  return physicscut::MaxSnap(
+      physicscut::MergeTouching(timeline->edit().clips()), keyframes_);
 }
 
 bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
@@ -131,7 +133,7 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
     Fail("Burning captions in needs Re-encode.");
     return false;
   }
-  const auto clips = pbsub::MergeTouching(timeline->edit().clips());
+  const auto clips = physicscut::MergeTouching(timeline->edit().clips());
   if (clips.empty()) {
     Fail("Nothing to export: every part is cut.");
     return false;
@@ -144,19 +146,19 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
 
   // Lossless output starts at the snapped keyframes, so captions follow those.
   const auto out_clips =
-      lossless ? pbsub::SnapStarts(clips, keyframes_) : clips;
+      lossless ? physicscut::SnapStarts(clips, keyframes_) : clips;
   captions_ =
       OutputCaptions(captions, out_clips, options.value("names").toBool());
-  pbsub::Subtitles subs;
+  physicscut::Subtitles subs;
   run_.setWorkingDirectory({});
   if (!captions_.empty() && (soft || burn)) {
     subs_ = std::make_unique<QTemporaryFile>(
-        QDir::temp().filePath("pbsub-XXXXXX.srt"));
+        QDir::temp().filePath("physicscut-XXXXXX.srt"));
     if (!subs_->open()) {
       Fail("Could not write a temporary file.");
       return false;
     }
-    subs_->write(pbsub::ToSrt(captions_).c_str());
+    subs_->write(physicscut::ToSrt(captions_).c_str());
     subs_->close();
     const QFileInfo info(subs_->fileName());
     if (soft) subs.soft = info.absoluteFilePath().toStdString();
@@ -167,7 +169,7 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
   }
 
   total_ = 0;
-  for (const pbsub::Range& r : out_clips) total_ += r.end - r.start;
+  for (const physicscut::Range& r : out_clips) total_ += r.end - r.start;
   std::vector<std::string> args;
   if (lossless) {
     script_ = std::make_unique<QTemporaryFile>();
@@ -175,12 +177,13 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
       Fail("Could not write a temporary file.");
       return false;
     }
-    script_->write(pbsub::ConcatScript(src.toStdString(), out_clips).c_str());
+    script_->write(
+        physicscut::ConcatScript(src.toStdString(), out_clips).c_str());
     script_->close();
-    args = pbsub::LosslessArgs(script_->fileName().toStdString(),
-                               output_.toStdString(), subs.soft);
+    args = physicscut::LosslessArgs(script_->fileName().toStdString(),
+                                    output_.toStdString(), subs.soft);
   } else {
-    args = pbsub::ReencodeArgs(
+    args = physicscut::ReencodeArgs(
         src.toStdString(), clips, options.value("audioTracks").toInt(),
         options.value("encoder", "libx264").toString().toStdString(),
         output_.toStdString(), subs);
@@ -206,8 +209,8 @@ void Exporter::WriteSidecars() {
       error_ = "Saved the video, but could not write " + path;
     }
   };
-  if (sidecar_srt_) write(base + ".srt", pbsub::ToSrt(captions_));
-  if (sidecar_vtt_) write(base + ".vtt", pbsub::ToVtt(captions_));
+  if (sidecar_srt_) write(base + ".srt", physicscut::ToSrt(captions_));
+  if (sidecar_vtt_) write(base + ".vtt", physicscut::ToVtt(captions_));
 }
 
 void Exporter::Fail(const QString& message) {

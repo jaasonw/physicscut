@@ -6,7 +6,7 @@
 #include <format>
 #include <utility>
 
-namespace pbsub {
+namespace physicscut {
 namespace {
 
 std::string_view Trim(std::string_view s) {
@@ -219,7 +219,8 @@ Engine EngineOf(std::string_view filename) {
   };
   if (lower.starts_with("mmproj")) return Engine::kProjector;
   if (has("sortformer") || has("diar")) return Engine::kDiarizer;
-  if (has("parakeet")) return Engine::kParakeet;
+  // Underdog Bark is a parakeet-tdt finetune (scripts/convert-bark.py).
+  if (has("parakeet") || has("bark")) return Engine::kParakeet;
   if (has("qwen") && has("asr")) return Engine::kQwenAsr;
   if (has("silero") || has("vad")) return Engine::kVad;
   return Engine::kWhisper;
@@ -306,4 +307,4 @@ std::vector<std::string> AudioDecodeArgs(std::string_view source, int track,
   return args;
 }
 
-}  // namespace pbsub
+}  // namespace physicscut

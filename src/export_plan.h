@@ -10,7 +10,7 @@
 
 // Pure helpers that turn an edit into ffmpeg/ffprobe arguments and parse
 // their output. No process handling here, so all of it is testable.
-namespace pbsub {
+namespace physicscut {
 
 // Seconds with millisecond precision, as ffmpeg expects.
 std::string Seconds(Ms ms);
@@ -76,4 +76,4 @@ std::vector<std::string> ReencodeArgs(std::string_view source,
 // `-progress pipe:1` line -> output time reached, if the line carries one.
 std::optional<Ms> ParseProgress(std::string_view line);
 
-}  // namespace pbsub
+}  // namespace physicscut

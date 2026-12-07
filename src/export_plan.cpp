@@ -6,7 +6,7 @@
 #include <cmath>
 #include <format>
 
-namespace pbsub {
+namespace physicscut {
 namespace {
 
 std::vector<std::string> Head() {
@@ -189,4 +189,4 @@ std::optional<Ms> ParseProgress(std::string_view line) {
   return us / 1000;
 }
 
-}  // namespace pbsub
+}  // namespace physicscut

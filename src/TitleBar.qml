@@ -59,7 +59,7 @@ Rectangle {
                 }
             }
             Text {
-                text: "pbsub"
+                text: "physicscut"
                 color: Theme.text
                 font.family: Theme.sans
                 font.pixelSize: 13

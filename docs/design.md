@@ -1,4 +1,4 @@
-# pbsub v1 — simple cutter + auto captions
+# physicscut v1 — simple cutter + auto captions
 
 ## Stack
 - MSYS2 mingw64 toolchain (C:\msys64\mingw64): clang 22, CMake 4.4, Ninja, libstdc++.
@@ -6,13 +6,13 @@
 - whisper.cpp + ggml system pkgs (find_package(whisper)). ggml-vulkan.dll → GPU on RTX 5070, no CUDA. libparakeet also shipped → NVIDIA Parakeet as 2nd engine (M6).
 - ffmpeg/ffprobe on PATH at runtime (decode audio, cut, mux, burn).
 - clang-format (Google), clang-tidy, -D_GLIBCXX_ASSERTIONS, UBSan in debug. ASan: mingw support spotty, try, drop if broken. MIT.
-- Build dir X:\pbsub\build (user choice). Models in X:\pbsub\models (C: low on space); app default model dir configurable, never %APPDATA%. UI direction: minimalist-ui (warm monochrome, flat, typographic).
+- Build dir X:\physicscut\build (user choice). Models in X:\physicscut\models (C: low on space); app default model dir configurable, never %APPDATA%. UI direction: minimalist-ui (warm monochrome, flat, typographic).
 
 ## Features
 1. Open video → ffprobe duration, streams, keyframe times.
 2. Timeline: clips (keep ranges); split, trim handles, delete, join, undo/redo. Playhead, play skips gaps.
 3. Cut mode: Lossless (`-c copy`, range starts snap to prev keyframe, UI shows snap) | Re-encode (frame exact; x264, h264/hevc/av1 NVENC).
-4. Captions: model dropdown lists every `*.bin` in the models dir (default `X:\pbsub\models`, configurable, "Add model…" copies/links a file in). Engine picked by filename: `*parakeet*` → libparakeet, `*silero*` → VAD (not listed, auto-used for whisper), else → whisper.cpp. Both engines behind one small `Transcriber` interface (2 real impls). Options: language / translate (whisper only), GPU on/off, **audio source**: one track or "all tracks mixed" (amix). Default a:0 (combined track per user); a:2 is mic-only if a:0 misses speech. Last choice remembered via QSettings. ffmpeg → 16k mono f32 PCM → whisper_full on worker thread, progress + cancel. Segment list editable (text, start, end). Captions follow cuts (remapped to output timeline).
+4. Captions: model dropdown lists every `*.bin` in the models dir (default `X:\physicscut\models`, configurable, "Add model…" copies/links a file in). Engine picked by filename: `*parakeet*` → libparakeet, `*silero*` → VAD (not listed, auto-used for whisper), else → whisper.cpp. Both engines behind one small `Transcriber` interface (2 real impls). Options: language / translate (whisper only), GPU on/off, **audio source**: one track or "all tracks mixed" (amix). Default a:0 (combined track per user); a:2 is mic-only if a:0 misses speech. Last choice remembered via QSettings. ffmpeg → 16k mono f32 PCM → whisper_full on worker thread, progress + cancel. Segment list editable (text, start, end). Captions follow cuts (remapped to output timeline).
 5. Export captions, any combo: soft track (mov_text MP4 / srt MKV, works lossless), sidecar .srt/.vtt, burn-in (forces re-encode, `subtitles` filter).
 
 ## Milestones

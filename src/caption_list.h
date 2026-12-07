@@ -37,14 +37,14 @@ class CaptionList : public QAbstractListModel {
 
   [[nodiscard]] int count() const { return static_cast<int>(items_.size()); }
   [[nodiscard]] int revision() const { return revision_; }
-  [[nodiscard]] const std::vector<pbsub::Caption>& items() const {
+  [[nodiscard]] const std::vector<physicscut::Caption>& items() const {
     return items_;
   }
   [[nodiscard]] QStringList speakers() const { return names_; }
   [[nodiscard]] std::vector<std::string> speakerNames() const;
   // Replaces every caption (a new transcript) as one undo step.
   // speakers: how many distinct speakers the captions use.
-  void Reset(std::vector<pbsub::Caption> items, int speakers = 0);
+  void Reset(std::vector<physicscut::Caption> items, int speakers = 0);
   [[nodiscard]] bool canUndo() const { return history_.CanUndo(); }
   [[nodiscard]] bool canRedo() const { return history_.CanRedo(); }
   bool Undo();
@@ -81,7 +81,7 @@ class CaptionList : public QAbstractListModel {
 
  private:
   struct State {
-    std::vector<pbsub::Caption> items;
+    std::vector<physicscut::Caption> items;
     QStringList names;
   };
 
@@ -93,8 +93,8 @@ class CaptionList : public QAbstractListModel {
   }
   void Restore(State state);
 
-  std::vector<pbsub::Caption> items_;
+  std::vector<physicscut::Caption> items_;
   QStringList names_;
-  pbsub::UndoStack<State> history_;
+  physicscut::UndoStack<State> history_;
   int revision_ = 0;
 };

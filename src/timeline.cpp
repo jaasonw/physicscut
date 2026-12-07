@@ -2,7 +2,7 @@
 
 #include <QVariantMap>
 
-using pbsub::Edge;
+using physicscut::Edge;
 
 void Timeline::setDuration(qint64 ms) {
   if (ms == edit_.duration()) return;
@@ -13,7 +13,7 @@ void Timeline::setDuration(qint64 ms) {
 QVariantList Timeline::clips() const {
   QVariantList out;
   out.reserve(static_cast<qsizetype>(edit_.clips().size()));
-  for (const pbsub::Range& r : edit_.clips()) {
+  for (const physicscut::Range& r : edit_.clips()) {
     // int64_t is long on Linux, which QVariant has no constructor for.
     out.append(
         QVariantMap{{"start", qlonglong{r.start}}, {"end", qlonglong{r.end}}});

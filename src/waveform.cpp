@@ -6,6 +6,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <span>
 #include <vector>
@@ -58,6 +59,13 @@ void Waveform::setDuration(qreal ms) {
   update();
 }
 
+void Waveform::setViewStart(qreal ms) {
+  if (ms == view_start_) return;
+  view_start_ = ms;
+  emit durationChanged();
+  update();
+}
+
 void Waveform::setColor(const QColor& color) {
   if (color == color_) return;
   color_ = color;
@@ -69,8 +77,8 @@ void Waveform::setPlayhead(qreal ms) {
   if (ms == playhead_) return;
   // Only repaint when the played edge crosses into another pixel column.
   const qreal px = duration_ > 0 ? width() / duration_ : 0;
-  const bool moved_column =
-      static_cast<int>(ms * px) != static_cast<int>(playhead_ * px);
+  const bool moved_column = static_cast<int>((ms - view_start_) * px) !=
+                            static_cast<int>((playhead_ - view_start_) * px);
   playhead_ = ms;
   emit playheadChanged();
   if (moved_column) update();
@@ -102,7 +110,7 @@ void Waveform::Restart() {
   const QString ffmpeg = QStandardPaths::findExecutable("ffmpeg");
   if (!source_.isLocalFile() || ffmpeg.isEmpty()) return;
   QStringList args;
-  for (const std::string& a : pbsub::AudioDecodeArgs(
+  for (const std::string& a : physicscut::AudioDecodeArgs(
            source_.toLocalFile().toStdString(), std::max(0, track_), 1)) {
     args.append(QString::fromStdString(a));
   }
@@ -133,13 +141,16 @@ void Waveform::paint(QPainter* painter) {
   const qreal ms_per_px = duration_ / width();
   std::vector<QLineF> lines;
   lines.reserve(static_cast<std::size_t>(width()));
-  const auto played_px = static_cast<int>(playhead_ / ms_per_px);
+  const auto played_px =
+      static_cast<int>(std::floor((playhead_ - view_start_) / ms_per_px));
   std::size_t played_lines = 0;
   for (int x = 0; x < static_cast<int>(width()); ++x) {
     if (x == played_px) played_lines = lines.size();
-    const auto from = static_cast<std::size_t>(x * ms_per_px / kBinMs);
-    const auto to = std::max(
-        from + 1, static_cast<std::size_t>((x + 1) * ms_per_px / kBinMs));
+    const auto from =
+        static_cast<std::size_t>((view_start_ + (x * ms_per_px)) / kBinMs);
+    const auto to =
+        std::max(from + 1, static_cast<std::size_t>(
+                               (view_start_ + ((x + 1) * ms_per_px)) / kBinMs));
     const qreal h = std::min(1.0F, peaks_.MaxIn(from, to) * scale) * mid;
     if (h >= 0.5) lines.emplace_back(x + 0.5, mid - h, x + 0.5, mid + h);
   }

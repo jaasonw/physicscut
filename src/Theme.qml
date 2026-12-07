@@ -1,7 +1,7 @@
 pragma Singleton
 import QtQuick
 
-// Tokens from the "pbsub Redesign" Claude Design file.
+// Tokens from the "physicscut Redesign" Claude Design file.
 QtObject {
     // Surfaces, darkest to lightest.
     readonly property color void_: "#141414"

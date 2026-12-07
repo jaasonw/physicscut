@@ -5,7 +5,7 @@
 #include <optional>
 #include <vector>
 
-namespace pbsub {
+namespace physicscut {
 
 using Ms = std::int64_t;
 
@@ -60,4 +60,4 @@ class Edit {
   std::vector<std::vector<Range>> redo_;
 };
 
-}  // namespace pbsub
+}  // namespace physicscut

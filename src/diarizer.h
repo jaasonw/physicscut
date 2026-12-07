@@ -9,7 +9,7 @@
 
 #include "captions.h"
 
-namespace pbsub {
+namespace physicscut {
 
 // Folder under third_party/transcribe/ (or transcribe/ beside the exe) that
 // scripts/fetch-transcribe.sh fills for this platform.
@@ -47,4 +47,4 @@ class Diarizer {
   std::unique_ptr<Impl> impl_;
 };
 
-}  // namespace pbsub
+}  // namespace physicscut

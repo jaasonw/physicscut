@@ -61,16 +61,16 @@ class Exporter : public QObject {
 
   QProcess probe_;
   QProcess run_;
-  std::vector<pbsub::Ms> keyframes_;
+  std::vector<physicscut::Ms> keyframes_;
   std::unique_ptr<QTemporaryFile> script_;
   std::unique_ptr<QTemporaryFile> subs_;
-  std::vector<pbsub::Caption> captions_;  // on the output timeline
+  std::vector<physicscut::Caption> captions_;  // on the output timeline
   bool sidecar_srt_ = false;
   bool sidecar_vtt_ = false;
   QByteArray stderr_tail_;
   QString output_;
   QString error_;
-  pbsub::Ms total_ = 0;
+  physicscut::Ms total_ = 0;
   double progress_ = 0;
   bool canceled_ = false;
   bool probed_ = false;

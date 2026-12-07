@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace pbsub {
+namespace physicscut {
 
 Edit::Edit(Ms duration) { Reset(duration); }
 
@@ -176,4 +176,4 @@ void Edit::Commit(std::vector<Range> next, bool record) {
   clips_ = std::move(next);
 }
 
-}  // namespace pbsub
+}  // namespace physicscut

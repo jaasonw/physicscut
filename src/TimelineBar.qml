@@ -1,11 +1,13 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Pbsub
+import Physicscut
 
 // Ruler, waveform row and caption lane over the source duration.
 // Waveform row: click or drag to scrub, drag a blue clip edge to trim,
 // double-click to split or restore; cut parts are shaded. Caption lane:
 // click to jump, drag edges or body to retime, double-click to add.
+// Ctrl+wheel zooms around the cursor, wheel scrolls, toggleZoom() flips
+// between the whole file and the last zoom.
 Item {
     id: bar
 
@@ -17,6 +19,12 @@ Item {
     signal seek(real ms)
 
     readonly property real duration: Math.max(1, timeline.duration)
+    // Visible window: viewMs from viewStart fill the width.
+    property real zoom: 1
+    property real viewStart: 0
+    property real lastZoom: 8
+    readonly property real viewMs: duration / zoom
+    readonly property real maxZoom: Math.max(1, duration / 1000)
     readonly property real rulerH: 18
     readonly property real waveH: 72
     readonly property real laneH: captions !== null ? 30 : 0
@@ -25,8 +33,34 @@ Item {
 
     implicitHeight: rulerH + waveH + (laneH > 0 ? laneH + 6 : 0)
 
-    function xOf(ms) { return ms / duration * width; }
-    function msAt(x) { return Math.round(Math.min(Math.max(0, x / width * duration), timeline.duration)); }
+    function xOf(ms) { return (ms - viewStart) / viewMs * width; }
+    function msAt(x) { return Math.round(Math.min(Math.max(0, viewStart + x / width * viewMs), timeline.duration)); }
+    function clampStart(ms) { return Math.min(Math.max(0, ms), duration - viewMs); }
+    // Keeps the time under x in place.
+    function zoomAt(z, x) {
+        const at = viewStart + x / width * viewMs;
+        zoom = Math.min(Math.max(1, z), maxZoom);
+        viewStart = clampStart(at - x / width * viewMs);
+    }
+    function toggleZoom() {
+        if (zoom > 1) {
+            lastZoom = zoom;
+            zoom = 1;
+            viewStart = 0;
+        } else {
+            zoom = Math.min(lastZoom, maxZoom);
+            viewStart = clampStart(position - viewMs / 2);
+        }
+    }
+    onDurationChanged: {
+        zoom = 1;
+        viewStart = 0;
+    }
+    // Page along when the playhead leaves the view.
+    onPositionChanged: {
+        if (position < viewStart || position > viewStart + viewMs)
+            viewStart = clampStart(position - viewMs * 0.1);
+    }
     function clock(ms) {
         const s = Math.round(ms / 1000);
         return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
@@ -41,7 +75,7 @@ Item {
     readonly property real majorMs: {
         const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
         for (const s of steps) {
-            if (xOf(s * 1000) >= 90) return s * 1000;
+            if (s * 1000 / viewMs * width >= 90) return s * 1000;
         }
         return 3600000;
     }
@@ -73,28 +107,33 @@ Item {
         id: ruler
         width: bar.width
         height: bar.rulerH
+        clip: true
+        // Only the ticks in view, numbered from the first one left of it.
         Repeater {
             // Minor ticks every tenth of a major step; the half-way one taller.
-            model: Math.floor(bar.duration / (bar.majorMs / 10)) + 1
+            model: Math.ceil(bar.viewMs / (bar.majorMs / 10)) + 2
             delegate: Rectangle {
                 required property int index
-                visible: index % 10 !== 0
-                x: bar.xOf(index * bar.majorMs / 10)
+                readonly property int n: Math.floor(bar.viewStart / (bar.majorMs / 10)) + index
+                visible: n % 10 !== 0
+                x: bar.xOf(n * bar.majorMs / 10)
                 y: ruler.height - height
                 width: 1
-                height: index % 5 === 0 ? 6 : 3
+                height: n % 5 === 0 ? 6 : 3
                 color: Theme.tickMinor
             }
         }
         Repeater {
-            model: Math.floor(bar.duration / bar.majorMs) + 1
+            model: Math.ceil(bar.viewMs / bar.majorMs) + 2
             delegate: Row {
+                id: major
                 required property int index
-                x: bar.xOf(index * bar.majorMs)
+                readonly property int n: Math.floor(bar.viewStart / bar.majorMs) + index
+                x: bar.xOf(n * bar.majorMs)
                 spacing: 5
                 Rectangle { width: 1; height: 6; color: Theme.tickMajor }
                 Text {
-                    text: bar.clock(parent.index * bar.majorMs)
+                    text: bar.clock(major.n * bar.majorMs)
                     color: Theme.faint
                     font.family: Theme.mono
                     font.pixelSize: 10
@@ -156,7 +195,8 @@ Item {
             anchors.bottomMargin: 2
             source: bar.source
             track: bar.audioTrack
-            duration: bar.duration
+            duration: bar.viewMs
+            viewStart: bar.viewStart
             playhead: bar.position
             color: Theme.wave
             playedColor: Theme.played
@@ -244,6 +284,7 @@ Item {
         width: bar.width
         height: bar.laneH
         z: 1
+        clip: true
 
         Text {
             anchors.centerIn: parent
@@ -336,7 +377,7 @@ Item {
                         const dx = mapToItem(lane, mouse.x, 0).x - pressX;
                         if (!moved && Math.abs(dx) < 3) return;
                         moved = true;
-                        const dms = Math.round(dx / lane.width * bar.duration);
+                        const dms = Math.round(dx / lane.width * bar.viewMs);
                         const limit = bar.timeline.duration;
                         let did = false;
                         if (mode === 0) did = bar.captions.shift(block.index, fromStart + dms, limit, first);
@@ -374,8 +415,38 @@ Item {
         }
     }
 
+    // Which part of the file is in view.
+    Rectangle {
+        visible: bar.zoom > 1
+        y: bar.height + 5
+        width: bar.width
+        height: 3
+        radius: 1.5
+        color: Theme.field
+        Rectangle {
+            x: bar.viewStart / bar.duration * parent.width
+            width: Math.max(8, parent.width / bar.zoom)
+            height: parent.height
+            radius: parent.radius
+            color: Theme.faint
+        }
+    }
+
+    WheelHandler {
+        target: null
+        onWheel: event => {
+            if (event.modifiers & Qt.ControlModifier) {
+                bar.zoomAt(bar.zoom * Math.pow(2, event.angleDelta.y / 240), point.position.x);
+            } else {
+                const steps = (event.angleDelta.x !== 0 ? event.angleDelta.x : event.angleDelta.y) / 120;
+                bar.viewStart = bar.clampStart(bar.viewStart - steps * bar.viewMs / 8);
+            }
+        }
+    }
+
     // Playhead with its time label.
     Item {
+        visible: bar.position >= bar.viewStart && bar.position <= bar.viewStart + bar.viewMs
         x: bar.xOf(bar.position)
         z: 4
         width: 0

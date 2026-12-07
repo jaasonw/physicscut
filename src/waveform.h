@@ -11,7 +11,8 @@
 
 #include "peaks.h"
 
-// Peak waveform of one audio track, spread over `duration` ms of width.
+// Peak waveform of one audio track: `duration` ms from `viewStart` fill the
+// width, so a zoomed timeline only paints what it shows.
 // Decodes in the background with ffmpeg and keeps only 10 ms peaks.
 class Waveform : public QQuickPaintedItem {
   Q_OBJECT
@@ -20,6 +21,8 @@ class Waveform : public QQuickPaintedItem {
   Q_PROPERTY(int track READ track WRITE setTrack NOTIFY trackChanged)
   Q_PROPERTY(
       qreal duration READ duration WRITE setDuration NOTIFY durationChanged)
+  Q_PROPERTY(
+      qreal viewStart READ viewStart WRITE setViewStart NOTIFY durationChanged)
   Q_PROPERTY(QColor color READ color WRITE setColor NOTIFY colorChanged)
   // Columns left of `playhead` (ms) draw in playedColor.
   Q_PROPERTY(
@@ -42,6 +45,8 @@ class Waveform : public QQuickPaintedItem {
   void setTrack(int track);
   [[nodiscard]] qreal duration() const { return duration_; }
   void setDuration(qreal ms);
+  [[nodiscard]] qreal viewStart() const { return view_start_; }
+  void setViewStart(qreal ms);
   [[nodiscard]] QColor color() const { return color_; }
   void setColor(const QColor& color);
   [[nodiscard]] qreal playhead() const { return playhead_; }
@@ -70,12 +75,13 @@ class Waveform : public QQuickPaintedItem {
   QUrl source_;
   int track_ = 0;
   qreal duration_ = 0;
+  qreal view_start_ = 0;
   QColor color_ = Qt::gray;
   QColor played_color_ = Qt::gray;
   qreal playhead_ = 0;
   QProcess proc_;
   QByteArray carry_;  // bytes of a float split across reads
-  pbsub::PeakBuilder peaks_;
+  physicscut::PeakBuilder peaks_;
   QElapsedTimer last_paint_;
   bool restart_pending_ = false;
 };

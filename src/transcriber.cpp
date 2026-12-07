@@ -24,15 +24,16 @@ QString DefaultModelsDir() {
   return QDir(QCoreApplication::applicationDirPath()).filePath("models");
 }
 
-// transcribe.cpp's folder: PBSUB_TRANSCRIBE_DIR, else transcribe/ beside the
-// exe, else third_party/transcribe/<platform>/ in a parent (dev builds).
+// transcribe.cpp's folder: PHYSICSCUT_TRANSCRIBE_DIR, else transcribe/ beside
+// the exe, else third_party/transcribe/<platform>/ in a parent (dev builds).
 QString FindTranscribeDir() {
-  const QString lib = QString::fromUtf8(pbsub::kTranscribeLib.data(),
-                                        pbsub::kTranscribeLib.size());
-  QString env = qEnvironmentVariable("PBSUB_TRANSCRIBE_DIR");
+  const QString lib = QString::fromUtf8(physicscut::kTranscribeLib.data(),
+                                        physicscut::kTranscribeLib.size());
+  QString env = qEnvironmentVariable("PHYSICSCUT_TRANSCRIBE_DIR");
   if (!env.isEmpty() && QDir(env).exists(lib)) return env;
-  const QString platform = QString::fromUtf8(pbsub::kTranscribePlatform.data(),
-                                             pbsub::kTranscribePlatform.size());
+  const QString platform =
+      QString::fromUtf8(physicscut::kTranscribePlatform.data(),
+                        physicscut::kTranscribePlatform.size());
   QDir d(QCoreApplication::applicationDirPath());
   if (d.exists("transcribe/" + lib)) return d.filePath("transcribe");
   for (int i = 0; i < 4; ++i) {
@@ -43,11 +44,11 @@ QString FindTranscribeDir() {
   return {};
 }
 
-QString EngineLabel(pbsub::Engine engine) {
+QString EngineLabel(physicscut::Engine engine) {
   switch (engine) {
-    case pbsub::Engine::kParakeet:
+    case physicscut::Engine::kParakeet:
       return "Parakeet";
-    case pbsub::Engine::kQwenAsr:
+    case physicscut::Engine::kQwenAsr:
       return "Qwen3-ASR";
     default:
       return "Whisper";
@@ -89,20 +90,21 @@ void Transcriber::refreshModels() {
           .entryInfoList({"*.bin", "*.gguf"}, QDir::Files, QDir::Name);
   for (const QFileInfo& f : files) {
     const std::string name = f.fileName().toStdString();
-    const pbsub::Engine engine = pbsub::EngineOf(name);
-    if (engine == pbsub::Engine::kVad) {
+    const physicscut::Engine engine = physicscut::EngineOf(name);
+    if (engine == physicscut::Engine::kVad) {
       vad_model_ = f.absoluteFilePath();  // newest version sorts last
       continue;
     }
-    if (engine == pbsub::Engine::kProjector) continue;  // loads with its model
-    if (engine == pbsub::Engine::kDiarizer) {
+    if (engine == physicscut::Engine::kProjector)
+      continue;  // loads with its model
+    if (engine == physicscut::Engine::kDiarizer) {
       diar_model_ = f.absoluteFilePath();
       continue;
     }
-    models_.append(
-        QVariantMap{{"path", f.absoluteFilePath()},
-                    {"name", QString::fromStdString(pbsub::ModelName(name))},
-                    {"engine", EngineLabel(engine)}});
+    models_.append(QVariantMap{
+        {"path", f.absoluteFilePath()},
+        {"name", QString::fromStdString(physicscut::ModelName(name))},
+        {"engine", EngineLabel(engine)}});
   }
   emit modelsChanged();
 }
@@ -129,7 +131,7 @@ bool Transcriber::start(const QUrl& source, const QString& modelPath, int track,
   status_ = "Reading audio";
   progress_ = 0;
   emit stateChanged();
-  pbsub::SttOptions options{
+  physicscut::SttOptions options{
       .language = language.isEmpty() ? "auto" : language.toStdString(),
       .translate = translate,
       .vad_model = vad_model_.toStdString()};
@@ -152,7 +154,7 @@ void Transcriber::Post(const QString& status, double progress) {
       Qt::QueuedConnection);
 }
 
-void Transcriber::Finish(std::optional<std::vector<pbsub::Caption>> result,
+void Transcriber::Finish(std::optional<std::vector<physicscut::Caption>> result,
                          QString error, int speakers) {
   QMetaObject::invokeMethod(
       this,
@@ -182,8 +184,8 @@ std::optional<std::vector<float>> Transcriber::ReadAudio(const QString& source,
     return std::nullopt;
   }
   QProcess ff;
-  ff.start(ffmpeg, ToQt(pbsub::AudioDecodeArgs(source.toStdString(), track,
-                                               track_count)));
+  ff.start(ffmpeg, ToQt(physicscut::AudioDecodeArgs(source.toStdString(), track,
+                                                    track_count)));
   QByteArray raw;
   while (!ff.waitForFinished(100)) {
     if (ff.state() == QProcess::NotRunning) break;
@@ -207,13 +209,13 @@ std::optional<std::vector<float>> Transcriber::ReadAudio(const QString& source,
 }
 
 int Transcriber::Diarize(const std::vector<float>& pcm,
-                         std::vector<pbsub::Caption>& captions,
+                         std::vector<physicscut::Caption>& captions,
                          QString* error) {
   Post("Finding speakers", 0);
   std::string why;
   if (diarizer_ == nullptr) {
-    diarizer_ = pbsub::Diarizer::Load(transcribe_dir_.toStdString(),
-                                      diar_model_.toStdString(), &why);
+    diarizer_ = physicscut::Diarizer::Load(transcribe_dir_.toStdString(),
+                                           diar_model_.toStdString(), &why);
   }
   const auto turns =
       diarizer_ == nullptr ? std::nullopt : diarizer_->Run(pcm, &why);
@@ -221,12 +223,12 @@ int Transcriber::Diarize(const std::vector<float>& pcm,
     *error = QString::fromStdString(why);
     return 0;
   }
-  return pbsub::AssignSpeakers(captions, *turns);
+  return physicscut::AssignSpeakers(captions, *turns);
 }
 
 void Transcriber::Work(const QString& source, const QString& model_path,
                        int track, int track_count,
-                       const pbsub::SttOptions& options, bool diarize) {
+                       const physicscut::SttOptions& options, bool diarize) {
   QString error;
   const auto pcm = ReadAudio(source, track, track_count, &error);
   if (!pcm || pcm->empty() || abort_) {
@@ -237,10 +239,10 @@ void Transcriber::Work(const QString& source, const QString& model_path,
   if (model_ == nullptr || model_path_ != path) {
     Post("Loading model", 0);
     static std::once_flag backends;
-    std::call_once(backends, pbsub::LoadBackends);
+    std::call_once(backends, physicscut::LoadBackends);
     model_ = nullptr;  // free the old one before loading the next
     model_path_.clear();
-    model_ = pbsub::SttModel::Load(path);
+    model_ = physicscut::SttModel::Load(path);
     if (model_ == nullptr) {
       Finish(std::nullopt, "Could not load " + model_path);
       return;

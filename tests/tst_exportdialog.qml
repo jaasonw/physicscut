@@ -1,6 +1,6 @@
 import QtQuick
 import QtTest
-import Pbsub
+import Physicscut
 
 Item {
     width: 800

@@ -1,54 +1,107 @@
-# pbsub
+# physicscut
 
-A simple video cutter with automatic captions from local speech-to-text models.
+Desktop video cutter with local speech-to-text captions.
 
-- Cut: split, trim, remove ranges on a timeline, with undo. Playback skips the cuts.
-- Export lossless (stream copy, starts snap to keyframes) or re-encode (frame exact; x264 or NVIDIA NVENC H.264/HEVC/AV1). Every audio track is kept.
-- Captions: transcribe any audio track (or all mixed) with a Whisper, NVIDIA Parakeet or Qwen3-ASR model, on the GPU via Vulkan. Edit the text, then export as a subtitle track, burned in, or .srt/.vtt files.
+- Split, trim, and cut ranges on a timeline with undo and redo. Playback skips cut sections.
+- Export with lossless stream copy (clip starts snap to keyframes) or frame-exact re-encoding via x264 or NVIDIA NVENC (H.264, HEVC, AV1). Both modes keep every audio track.
+- Transcribe one audio track or a mix of all tracks on your GPU with Vulkan using Whisper, NVIDIA Parakeet, or Qwen3-ASR. Edit captions in the app and export them as a subtitle track, burned in, or as `.srt`/`.vtt` files.
 
 ## Models
 
-Put GGML model files in a `models` folder beside the app (or pick a folder in the app). Files with `parakeet` in the name run on Parakeet, `qwen`+`asr` files run on llama.cpp with their `mmproj-` projector from the same folder, `silero` files are used for voice activity detection, everything else runs on whisper.cpp. Tested:
+Put GGML model files in a `models` folder next to the executable, or select a folder in the app. physicscut chooses the backend from the filename:
 
-- OpenAI Whisper: `ggml-large-v3-turbo-q5_0.bin` from huggingface.co/ggerganov/whisper.cpp
-- Hugging Face Distil-Whisper: `ggml-model.bin` from huggingface.co/distil-whisper/distil-large-v3.5-ggml
-- NVIDIA Parakeet: `ggml-parakeet-tdt-0.6b-v3-q8_0.bin` from huggingface.co/ggml-org/parakeet-GGUF
-- Alibaba Qwen3-ASR: `Qwen3-ASR-1.7B-Q8_0.gguf` and `mmproj-Qwen3-ASR-1.7B-Q8_0.gguf` from huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF (no timestamps of its own: speech is split with Silero and words spread across each piece)
-- Silero VAD: `ggml-silero-v6.2.0.bin` from huggingface.co/ggml-org/whisper-vad
-- NVIDIA Sortformer (speaker detection, up to 4 voices): `diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf` from huggingface.co/handy-computer/diar_streaming_sortformer_4spk-v2.1-gguf
+- `parakeet` or `bark`: Parakeet
+- `qwen` and `asr`: llama.cpp (needs its matching `mmproj-` projector in the same folder)
+- `silero`: Silero voice activity detection
+- Everything else: whisper.cpp
 
-Speaker detection also needs the [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) runtime (MIT), which the app loads from its own folder so its ggml stays separate. Fetch the pinned, checksummed build with `bash scripts/fetch-transcribe.sh`; tick "Tell speakers apart" before transcribing, rename speakers in the panel, and choose "Speaker names in captions" on export.
+### Tested models
 
-## Keys
+- OpenAI Whisper: `ggml-large-v3-turbo-q5_0.bin` ([ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp))
+- Hugging Face Distil-Whisper: `ggml-model.bin` ([distil-whisper/distil-large-v3.5-ggml](https://huggingface.co/distil-whisper/distil-large-v3.5-ggml))
+- NVIDIA Parakeet: `ggml-parakeet-tdt-0.6b-v3-q8_0.bin` ([ggml-org/parakeet-GGUF](https://huggingface.co/ggml-org/parakeet-GGUF))
+- Alibaba Qwen3-ASR: `Qwen3-ASR-1.7B-Q8_0.gguf` and `mmproj-Qwen3-ASR-1.7B-Q8_0.gguf` ([ggml-org/Qwen3-ASR-1.7B-GGUF](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF)). Qwen3-ASR produces no timestamps, so physicscut splits speech with Silero and spreads words across each segment.
+- Silero VAD: `ggml-silero-v6.2.0.bin` ([ggml-org/whisper-vad](https://huggingface.co/ggml-org/whisper-vad))
+- NVIDIA Sortformer (speaker detection, up to 4 voices): `diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf` ([handy-computer/diar_streaming_sortformer_4spk-v2.1-gguf](https://huggingface.co/handy-computer/diar_streaming_sortformer_4spk-v2.1-gguf))
 
-Space play/pause, Left/Right 1 s (Shift 5 s, Alt 0.2 s), S split, X/Delete remove (or restore a cut), I/O trim clip start/end to the playhead, [ ] previous/next edge, Ctrl+Z/Ctrl+Y undo/redo, Ctrl+O open, Ctrl+S export.
+### Underdog Bark 3.0
 
-## Build (Windows, MSYS2)
-
-Needs MSYS2 mingw64 packages: `clang`, `cmake`, `ninja`, `qt6-base`, `qt6-declarative`, `qt6-multimedia`, `qt6-multimedia-ffmpeg`, `whisper.cpp`, `llama.cpp`.
-
-```bash
-cmake --preset release
-cmake --build --preset release
-```
-
-Run with `C:\msys64\mingw64\bin` on `PATH`:
+Underdog Bark 3.0 is an English Parakeet finetune (CC-BY 4.0). Download `model.bark` and `bark_loader.py` from [ConwayResearch/Underdog-Bark-3.0](https://huggingface.co/ConwayResearch/Underdog-Bark-3.0) into one folder, convert it using the stock Parakeet model as a template, and quantize:
 
 ```bash
-build/Windows-release/pbsub.exe path/to/video.mp4
+uv run scripts/convert-bark.py <bark folder> models/ggml-parakeet-tdt-0.6b-v3-q8_0.bin bark-f16.bin
+parakeet-quantize bark-f16.bin models/ggml-bark-3.0-q8_0.bin q8_0
 ```
 
-## Build (Linux)
+### Speaker detection
 
-Arch: `pacman -S clang cmake ninja qt6-base qt6-declarative qt6-multimedia qt6-multimedia-ffmpeg whisper-cpp ggml-vulkan`.
+Speaker detection uses Sortformer with the [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) runtime (MIT). physicscut loads it from its own directory so its ggml build stays separate.
 
-```bash
-cmake --preset release
-cmake --build --preset release
-build/Linux-release/pbsub path/to/video.mp4
-```
+Run `bash scripts/fetch-transcribe.sh` to download and verify the runtime. In the app, enable "Tell speakers apart" before transcribing. After transcribing, you can rename speakers in the panel and include them in exports with "Speaker names in captions".
 
-## Check
+## Shortcuts
+
+| Key | Action |
+| --- | --- |
+| `Space` | Play or pause |
+| `Left` / `Right` | Seek 1 s (`Shift` 5 s, `Alt` 0.2 s) |
+| `S` | Split at playhead |
+| `X` / `Delete` | Remove range or restore a cut |
+| `I` / `O` | Trim clip start or end to playhead |
+| `[` / `]` | Jump to previous or next edge |
+| `Z` | Zoom timeline around playhead (`Ctrl+wheel` zooms at cursor, `wheel` scrolls) |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
+| `Ctrl+O` | Open file |
+| `Ctrl+S` | Export |
+
+## Building (Windows, MSYS2)
+
+1. Install [MSYS2](https://www.msys2.org/) into `C:\msys64` and open the **MSYS2 MINGW64** shell.
+2. Install the toolchain and libraries:
+
+   ```bash
+   pacman -S --needed \
+     mingw-w64-x86_64-clang \
+     mingw-w64-x86_64-cmake \
+     mingw-w64-x86_64-ninja \
+     mingw-w64-x86_64-qt6-base \
+     mingw-w64-x86_64-qt6-declarative \
+     mingw-w64-x86_64-qt6-multimedia \
+     mingw-w64-x86_64-qt6-multimedia-ffmpeg \
+     mingw-w64-x86_64-whisper.cpp \
+     mingw-w64-x86_64-llama.cpp \
+     mingw-w64-x86_64-ffmpeg
+   ```
+
+3. Build (replace `release` with `debug` for a debug build):
+
+   ```bash
+   cmake --preset release
+   cmake --build --preset release
+   ```
+
+4. Optional: download the speaker detection runtime:
+
+   ```bash
+   bash scripts/fetch-transcribe.sh
+   ```
+
+5. Run from the MSYS2 MINGW64 shell:
+
+   ```bash
+   build/Windows-release/physicscut.exe path/to/video.mp4
+   ```
+
+   Or from PowerShell:
+
+   ```powershell
+   $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+   .\build\Windows-release\physicscut.exe path\to\video.mp4
+   ```
+
+## Tests
+
+Run formatting, clang-tidy, qmllint, a debug build, and the test suite:
 
 ```bash
 bash scripts/gate.sh

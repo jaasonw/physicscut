@@ -1,6 +1,6 @@
 import QtQuick
 import QtTest
-import Pbsub
+import Physicscut
 
 Item {
     id: root
@@ -125,6 +125,47 @@ Item {
             tl.remove(1);
             mouseDoubleClickSequence(bar, 450, 50);
             compare(tl.clips.length, 1);
+        }
+
+        function test_zoom() {
+            // 4x around x 500 (5 s): 2.5 s in view, 5 s stays under the cursor.
+            bar.zoomAt(4, 500);
+            compare(bar.viewStart, 3750);
+            mouseClick(bar, 0, 50);
+            compare(root.pos, 3750);
+            mouseClick(bar, 800, 50);
+            compare(root.pos, 5750);
+
+            mouseWheel(bar, 500, 50, 0, 240, Qt.NoButton, Qt.ControlModifier);
+            compare(bar.zoom, 8);
+            const from = bar.viewStart;
+            mouseWheel(bar, 500, 50, 0, -120);
+            compare(bar.viewStart, from + bar.viewMs / 8);
+
+            // The view pages to the playhead when it leaves.
+            root.pos = 9000;
+            verify(bar.viewStart <= 9000 && 9000 <= bar.viewStart + bar.viewMs);
+
+            bar.toggleZoom();
+            compare(bar.zoom, 1);
+            compare(bar.viewStart, 0);
+            bar.toggleZoom();
+            compare(bar.zoom, 8);
+            compare(bar.viewStart, 9000 - bar.viewMs / 2);
+        }
+
+        function test_zoomedLaneDragUsesViewScale() {
+            withLane.zoomAt(2, 0);  // 1000 px = 5 s
+            const laneY = 111;
+            mouseDoubleClickSequence(withLane, 200, laneY);  // caption at 1 s
+            mousePress(withLane, 300, laneY);
+            mouseMove(withLane, 350, laneY);
+            mouseMove(withLane, 400, laneY);
+            mouseRelease(withLane, 400, laneY);
+            // 100 px = 0.5 s later: 1.5 s to 3.5 s.
+            compare(tr.captions.indexAt(1499), -1);
+            compare(tr.captions.indexAt(1500), 0);
+            compare(tr.captions.indexAt(3499), 0);
         }
 
         function test_doubleClickSeamJoins() {

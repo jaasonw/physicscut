@@ -5,7 +5,7 @@
 #include <utility>
 #include <vector>
 
-namespace pbsub {
+namespace physicscut {
 
 // Snapshot undo/redo for a value type. Record before changing the value;
 // Undo/Redo take the current value and hand back the one to restore.
@@ -49,4 +49,4 @@ class UndoStack {
   std::vector<T> redo_;
 };
 
-}  // namespace pbsub
+}  // namespace physicscut

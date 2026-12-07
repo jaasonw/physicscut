@@ -11,7 +11,7 @@
 #include <dlfcn.h>
 #endif
 
-namespace pbsub {
+namespace physicscut {
 namespace {
 
 #ifdef _WIN32
@@ -155,4 +155,4 @@ std::optional<std::vector<SpeakerTurn>> Diarizer::Run(
   return turns;
 }
 
-}  // namespace pbsub
+}  // namespace physicscut

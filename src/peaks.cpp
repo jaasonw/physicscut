@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace pbsub {
+namespace physicscut {
 
 void PeakBuilder::Add(std::span<const float> samples) {
   for (const float s : samples) {
@@ -35,4 +35,4 @@ float PeakBuilder::MaxIn(std::size_t from, std::size_t to) const {
                            peaks_.begin() + static_cast<std::ptrdiff_t>(to));
 }
 
-}  // namespace pbsub
+}  // namespace physicscut

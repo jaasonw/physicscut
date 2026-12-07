@@ -23,7 +23,7 @@
 #include <psapi.h>
 #endif
 
-namespace pbsub {
+namespace physicscut {
 namespace {
 
 // Callback state shared with the C APIs through a void*.
@@ -427,4 +427,4 @@ std::unique_ptr<SttModel> SttModel::Load(const std::string& path) {
   return nullptr;
 }
 
-}  // namespace pbsub
+}  // namespace physicscut

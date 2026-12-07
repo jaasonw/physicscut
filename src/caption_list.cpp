@@ -6,7 +6,8 @@ int CaptionList::rowCount(const QModelIndex& parent) const {
 
 QVariant CaptionList::data(const QModelIndex& index, int role) const {
   if (!index.isValid() || index.row() >= count()) return {};
-  const pbsub::Caption& c = items_.at(static_cast<std::size_t>(index.row()));
+  const physicscut::Caption& c =
+      items_.at(static_cast<std::size_t>(index.row()));
   switch (role) {
     case kStart:
       return QVariant::fromValue(c.start);
@@ -34,7 +35,7 @@ QHash<int, QByteArray> CaptionList::roleNames() const {
       {kStart, "start"}, {kEnd, "end"}, {kText, "text"}, {kSpeaker, "speaker"}};
 }
 
-void CaptionList::Reset(std::vector<pbsub::Caption> items, int speakers) {
+void CaptionList::Reset(std::vector<physicscut::Caption> items, int speakers) {
   State next{.items = std::move(items), .names = {}};
   for (int i = 1; i <= speakers; ++i) {
     next.names.append(QString("Speaker %1").arg(i));
@@ -108,8 +109,8 @@ bool CaptionList::retime(int row, qint64 start, qint64 end, qint64 limit,
                          bool record) {
   if (row < 0) return false;
   State before = record ? Snapshot() : State{};
-  if (!pbsub::RetimeCaption(items_, static_cast<std::size_t>(row), start, end,
-                            limit)) {
+  if (!physicscut::RetimeCaption(items_, static_cast<std::size_t>(row), start,
+                                 end, limit)) {
     return false;
   }
   if (record) Record(std::move(before));
@@ -120,8 +121,8 @@ bool CaptionList::retime(int row, qint64 start, qint64 end, qint64 limit,
 bool CaptionList::shift(int row, qint64 start, qint64 limit, bool record) {
   if (row < 0) return false;
   State before = record ? Snapshot() : State{};
-  if (!pbsub::MoveCaption(items_, static_cast<std::size_t>(row), start,
-                          limit)) {
+  if (!physicscut::MoveCaption(items_, static_cast<std::size_t>(row), start,
+                               limit)) {
     return false;
   }
   if (record) Record(std::move(before));
@@ -132,7 +133,7 @@ bool CaptionList::shift(int row, qint64 start, qint64 limit, bool record) {
 int CaptionList::insertAt(qint64 ms, qint64 limit) {
   // Model rows must be announced before they change, so place it on a copy.
   auto next = items_;
-  const auto at = pbsub::InsertCaption(next, ms, limit);
+  const auto at = physicscut::InsertCaption(next, ms, limit);
   if (!at) return -1;
   const int row = static_cast<int>(*at);
   Record(Snapshot());
@@ -150,7 +151,7 @@ void CaptionList::TimesChanged(int row) {
 }
 
 int CaptionList::indexAt(qint64 ms) const {
-  return pbsub::CaptionAt(items_, ms);
+  return physicscut::CaptionAt(items_, ms);
 }
 
 QString CaptionList::textAt(qint64 ms) const {

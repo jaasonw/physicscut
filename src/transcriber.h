@@ -62,16 +62,17 @@ class Transcriber : public QObject {
 
  private:
   void Work(const QString& source, const QString& model_path, int track,
-            int track_count, const pbsub::SttOptions& options, bool diarize);
+            int track_count, const physicscut::SttOptions& options,
+            bool diarize);
   void Post(const QString& status, double progress);
-  void Finish(std::optional<std::vector<pbsub::Caption>> result, QString error,
-              int speakers = 0);
+  void Finish(std::optional<std::vector<physicscut::Caption>> result,
+              QString error, int speakers = 0);
   // Decoded 16 kHz PCM; nullopt with *error empty when canceled.
   std::optional<std::vector<float>> ReadAudio(const QString& source, int track,
                                               int track_count, QString* error);
   // Labels captions with speakers; returns how many, 0 with *error on failure.
   int Diarize(const std::vector<float>& pcm,
-              std::vector<pbsub::Caption>& captions, QString* error);
+              std::vector<physicscut::Caption>& captions, QString* error);
 
   CaptionList captions_;
   QVariantList models_;
@@ -85,9 +86,9 @@ class Transcriber : public QObject {
   QString error_;
   std::atomic<bool> abort_ = false;
   // Touched only by the worker while busy_.
-  std::unique_ptr<pbsub::SttModel> model_;
+  std::unique_ptr<physicscut::SttModel> model_;
   std::string model_path_;
-  std::unique_ptr<pbsub::Diarizer> diarizer_;
+  std::unique_ptr<physicscut::Diarizer> diarizer_;
   // Last member: joins first on destruction, before what it uses goes away.
   std::jthread worker_;
 };

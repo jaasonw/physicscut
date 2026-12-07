@@ -8,7 +8,7 @@
 
 #include "edit.h"
 
-namespace pbsub {
+namespace physicscut {
 
 struct Caption {
   Ms start;
@@ -113,4 +113,4 @@ std::string ModelName(std::string_view filename);
 std::vector<std::string> AudioDecodeArgs(std::string_view source, int track,
                                          int track_count);
 
-}  // namespace pbsub
+}  // namespace physicscut

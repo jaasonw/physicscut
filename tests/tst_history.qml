@@ -1,6 +1,6 @@
 import QtQuick
 import QtTest
-import Pbsub
+import Physicscut
 
 Item {
     Timeline { id: tl }

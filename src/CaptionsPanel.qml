@@ -4,7 +4,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 import QtQuick.Layouts
-import Pbsub
+import Physicscut
 
 // Model / track / language pickers, speaker toggle and names, transcribe and
 // add buttons, then the caption list (click to jump, double-click to edit).

@@ -18,7 +18,7 @@ ApplicationWindow {
     visible: true
     // Frameless: TitleBar draws the window controls, as in the design.
     flags: Qt.Window | Qt.FramelessWindowHint
-    title: loaded ? fileName(player.source) + " - pbsub" : "pbsub"
+    title: loaded ? fileName(player.source) + " - physicscut" : "physicscut"
     color: Theme.canvas
     font.family: Theme.sans
     font.pixelSize: 13
@@ -148,6 +148,7 @@ ApplicationWindow {
     Shortcut { sequence: "Up"; onActivated: win.nudgeVolume(0.05) }
     Shortcut { sequence: "Down"; onActivated: win.nudgeVolume(-0.05) }
     Shortcut { sequence: "S"; enabled: win.loaded; onActivated: timeline.split(player.position) }
+    Shortcut { sequence: "Z"; enabled: win.loaded; onActivated: timelineBar.toggleZoom() }
     Shortcut { sequence: "C"; enabled: win.loaded; onActivated: transcriber.captions.insertAt(player.position, player.duration) }
     Shortcut { sequences: ["X", StandardKey.Delete]; enabled: win.loaded; onActivated: win.removeOrRestore() }
     Shortcut { sequence: "I"; enabled: win.loaded; onActivated: win.trimToPlayhead(true) }

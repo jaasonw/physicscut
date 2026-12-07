@@ -10,7 +10,7 @@
 
 #include "captions.h"
 
-namespace pbsub {
+namespace physicscut {
 
 struct SttOptions {
   std::string language = "auto";  // Whisper only
@@ -43,4 +43,4 @@ class SttModel {
       const SttProgress& progress, const std::atomic<bool>& abort) = 0;
 };
 
-}  // namespace pbsub
+}  // namespace physicscut

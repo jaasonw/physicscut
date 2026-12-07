@@ -4,7 +4,7 @@
 #include <span>
 #include <vector>
 
-namespace pbsub {
+namespace physicscut {
 
 // Loudest |sample| per bin of `bin` samples, fed in chunks of any size, so a
 // waveform never holds the decoded audio itself.
@@ -30,4 +30,4 @@ class PeakBuilder {
   std::vector<float> peaks_;
 };
 
-}  // namespace pbsub
+}  // namespace physicscut

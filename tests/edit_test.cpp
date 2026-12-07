@@ -5,9 +5,9 @@
 #include "check.h"
 #include "undo.h"
 
-using pbsub::Edge;
-using pbsub::Edit;
-using pbsub::Range;
+using physicscut::Edge;
+using physicscut::Edit;
+using physicscut::Range;
 
 namespace {
 
@@ -112,7 +112,7 @@ void Queries() {
 }
 
 void Snapshots() {
-  pbsub::UndoStack<int> u;
+  physicscut::UndoStack<int> u;
   CHECK(!u.CanUndo());
   u.Record(1);  // 1 -> 2
   u.Record(2);  // 2 -> 3
@@ -128,7 +128,7 @@ void Snapshots() {
   for (int i = 0; i < 300; ++i) u.Record(i);  // capped, oldest dropped
   std::size_t n = 0;
   for (auto cur = u.Undo(0); cur; cur = u.Undo(*cur)) ++n;
-  CHECK(n == pbsub::UndoStack<int>::kMax);
+  CHECK(n == physicscut::UndoStack<int>::kMax);
 }
 
 }  // namespace

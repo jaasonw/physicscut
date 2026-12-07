@@ -1,6 +1,6 @@
 #include <QtQml/QQmlExtensionPlugin>
 #include <QtQuickTest>
 
-Q_IMPORT_QML_PLUGIN(PbsubPlugin)
+Q_IMPORT_QML_PLUGIN(PhysicscutPlugin)
 
-QUICK_TEST_MAIN(pbsub)
+QUICK_TEST_MAIN(physicscut)
