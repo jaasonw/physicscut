@@ -145,6 +145,7 @@ ApplicationWindow {
             return r && r.width > 0 && r.height > 0 ? Math.min(r.width, r.height) : 0;
         }
         captions: transcriber.captions
+        configFile: transcriber.configFile
         onAboutToOverwrite: {
             player.stop();
             player.source = "";
@@ -154,6 +155,7 @@ ApplicationWindow {
 
     Settings {
         id: prefs
+        location: transcriber.configFile
         category: "player"
         property real volume: 1.0
         property bool muted: false

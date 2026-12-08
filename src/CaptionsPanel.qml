@@ -85,6 +85,7 @@ Rectangle {
 
     Settings {
         id: prefs
+        location: panel.transcriber.configFile
         category: "captions"
         property string model
         property int track: 0

@@ -3,7 +3,6 @@
 #include <QLineF>
 #include <QPainter>
 #include <QPen>
-#include <QStandardPaths>
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
@@ -12,6 +11,7 @@
 #include <vector>
 
 #include "captions.h"
+#include "tool_path.h"
 
 namespace {
 
@@ -107,7 +107,7 @@ void Waveform::Restart() {
   peaks_.Clear();
   carry_.clear();
   update();
-  const QString ffmpeg = QStandardPaths::findExecutable("ffmpeg");
+  const QString ffmpeg = physicscut::FindTool("ffmpeg");
   if (!source_.isLocalFile() || ffmpeg.isEmpty()) return;
   QStringList args;
   for (const std::string& a : physicscut::AudioDecodeArgs(

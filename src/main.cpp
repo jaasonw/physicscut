@@ -1,4 +1,5 @@
 #include <QEvent>
+#include <QFile>
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QQmlApplicationEngine>
@@ -6,6 +7,8 @@
 #include <QQuickWindow>
 #include <QUrl>
 #include <QtQml/QQmlExtensionPlugin>
+
+#include "tool_path.h"
 
 Q_IMPORT_QML_PLUGIN(PhysicscutPlugin)
 
@@ -41,6 +44,11 @@ int main(int argc, char** argv) {
   QGuiApplication app(argc, argv);
   QGuiApplication::setOrganizationName("physicscut");
   QGuiApplication::setApplicationName("physicscut");
+  // Ensure portable physicscut.ini exists beside the executable on first run.
+  if (QFile cfg(physicscut::ConfigPath());
+      !cfg.exists() && cfg.open(QIODevice::WriteOnly)) {
+    cfg.write("; physicscut portable configuration\n");
+  }
   OutsideClickUnfocus unfocus(&app);
   app.installEventFilter(&unfocus);
 

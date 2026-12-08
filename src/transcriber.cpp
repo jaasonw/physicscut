@@ -5,12 +5,12 @@
 #include <QNetworkRequest>
 #include <QProcess>
 #include <QSettings>
-#include <QStandardPaths>
 #include <QVariantMap>
 #include <cstring>
 #include <mutex>
 
 #include "remote_stt.h"
+#include "tool_path.h"
 
 namespace {
 
@@ -67,7 +67,9 @@ QStringList ToQt(const std::vector<std::string>& args) {
 }  // namespace
 
 Transcriber::Transcriber(QObject* parent) : QObject(parent) {
-  models_dir_ = QSettings().value(kModelsDirKey).toString();
+  models_dir_ = QSettings(physicscut::ConfigPath(), QSettings::IniFormat)
+                    .value(kModelsDirKey)
+                    .toString();
   if (models_dir_.isEmpty() || !QDir(models_dir_).exists()) {
     models_dir_ = DefaultModelsDir();
   }
@@ -84,8 +86,13 @@ Transcriber::~Transcriber() {
 void Transcriber::setModelsDir(const QString& dir) {
   if (dir == models_dir_) return;
   models_dir_ = dir;
-  QSettings().setValue(kModelsDirKey, dir);
+  QSettings(physicscut::ConfigPath(), QSettings::IniFormat)
+      .setValue(kModelsDirKey, dir);
   refreshModels();
+}
+
+QUrl Transcriber::configFile() {
+  return QUrl::fromLocalFile(physicscut::ConfigPath());
 }
 
 void Transcriber::refreshModels() {
@@ -245,7 +252,7 @@ bool Transcriber::startRemote(const QUrl& source, const QString& baseUrl,
 
 void Transcriber::EncodeRemoteAudio(const QString& source, int track,
                                     int track_count) {
-  const QString ffmpeg = QStandardPaths::findExecutable("ffmpeg");
+  const QString ffmpeg = physicscut::FindTool("ffmpeg");
   if (ffmpeg.isEmpty()) {
     Finish(std::nullopt, "ffmpeg was not found on PATH.");
     return;
@@ -393,7 +400,7 @@ std::optional<std::vector<float>> Transcriber::ReadAudio(const QString& source,
                                                          int track,
                                                          int track_count,
                                                          QString* error) {
-  const QString ffmpeg = QStandardPaths::findExecutable("ffmpeg");
+  const QString ffmpeg = physicscut::FindTool("ffmpeg");
   if (ffmpeg.isEmpty()) {
     *error = "ffmpeg was not found on PATH.";
     return std::nullopt;

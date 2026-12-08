@@ -6,6 +6,21 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+option(PHYSICSCUT_PORTABLE "Stage portable runtime DLLs and ffmpeg beside the executable" ON)
+
+# Default Windows builds use MSYS2 clang64 static Qt when available.
+if(WIN32 AND NOT CMAKE_PREFIX_PATH AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug"
+   AND EXISTS "C:/msys64/clang64/qt6-static")
+  list(PREPEND CMAKE_PREFIX_PATH "C:/msys64/clang64/qt6-static" "C:/msys64/clang64")
+endif()
+
+# Prefer static archives (.a) over import libs (.dll.a) when building against
+# static Qt so zlib/png/freetype/harfbuzz/pcre2/b2/brotli link into the exe.
+if(WIN32 AND "${CMAKE_PREFIX_PATH}" MATCHES "qt6-static")
+  set(CMAKE_FIND_LIBRARY_SUFFIXES .a .dll.a)
+  set(PKG_CONFIG_ARGN "--static")
+endif()
+
 find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Network)
 find_package(whisper REQUIRED)
 find_package(parakeet REQUIRED)
@@ -26,7 +41,9 @@ if(APPLE)
   target_compile_definitions(physicscut_flags INTERFACE
     _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST)
 else()
-  target_compile_definitions(physicscut_flags INTERFACE _GLIBCXX_ASSERTIONS)
+  target_compile_definitions(physicscut_flags INTERFACE
+    _GLIBCXX_ASSERTIONS
+    _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST)
 endif()
 
 add_library(physicscut_core STATIC src/edit.cpp src/export_plan.cpp src/captions.cpp
@@ -57,6 +74,66 @@ target_link_libraries(physicscut_ui PRIVATE Qt6::Quick Qt6::Network physicscut_c
 
 qt_add_executable(physicscut WIN32 src/main.cpp)
 target_link_libraries(physicscut PRIVATE Qt6::Quick physicscut_uiplugin physicscut_flags)
+
+get_target_property(PHYSICSCUT_QT_TYPE Qt6::Core TYPE)
+if(PHYSICSCUT_QT_TYPE STREQUAL "STATIC_LIBRARY")
+  find_package(Qt6 6.8 REQUIRED COMPONENTS
+    QmlCore Multimedia QuickControls2 QuickControls2Basic
+    QuickDialogs2 QuickLayouts)
+  set(PHYSICSCUT_STATIC_QML_PLUGINS
+    Qt6::Multimedia
+    Qt6::Network
+    Qt6::qmlplugin Qt6::qmlplugin_init
+    Qt6::modelsplugin Qt6::modelsplugin_init
+    Qt6::qtqmlcoreplugin Qt6::qtqmlcoreplugin_init
+    Qt6::qtquick2plugin Qt6::qtquick2plugin_init
+    Qt6::quickwindow Qt6::quickwindow_init
+    Qt6::qtquickcontrols2plugin Qt6::qtquickcontrols2plugin_init
+    Qt6::qtquickcontrols2implplugin Qt6::qtquickcontrols2implplugin_init
+    Qt6::qtquickcontrols2basicstyleplugin Qt6::qtquickcontrols2basicstyleplugin_init
+    Qt6::qtquickcontrols2basicstyleimplplugin Qt6::qtquickcontrols2basicstyleimplplugin_init
+    Qt6::qtquicktemplates2plugin Qt6::qtquicktemplates2plugin_init
+    Qt6::qtquickdialogsplugin Qt6::qtquickdialogsplugin_init
+    Qt6::qtquickdialogs2quickimplplugin Qt6::qtquickdialogs2quickimplplugin_init
+    Qt6::qquicklayoutsplugin Qt6::qquicklayoutsplugin_init
+    Qt6::quickmultimedia Qt6::quickmultimedia_init)
+  if(WIN32)
+    # harfbuzz-config.cmake hardcodes its DLL; switch to libharfbuzz.a so
+    # harfbuzz, freetype, glib, png, zlib, brotli, bz2, and pcre2 all link in.
+    find_library(HARFBUZZ_STATIC_LIB libharfbuzz.a)
+    if(TARGET harfbuzz::harfbuzz AND HARFBUZZ_STATIC_LIB)
+      set_target_properties(harfbuzz::harfbuzz PROPERTIES
+        IMPORTED_LOCATION "${HARFBUZZ_STATIC_LIB}"
+        IMPORTED_IMPLIB "${HARFBUZZ_STATIC_LIB}")
+      foreach(_hb_dep freetype bz2 png16 z brotlidec brotlicommon
+                      glib-2.0 intl iconv pcre2-8 graphite2)
+        find_library(_hb_lib_${_hb_dep} NAMES lib${_hb_dep}.a ${_hb_dep})
+        if(_hb_lib_${_hb_dep})
+          list(APPEND PHYSICSCUT_STATIC_QML_PLUGINS ${_hb_lib_${_hb_dep}})
+        endif()
+      endforeach()
+      list(APPEND PHYSICSCUT_STATIC_QML_PLUGINS usp10 rpcrt4 shlwapi)
+    endif()
+  endif()
+  target_link_libraries(physicscut PRIVATE ${PHYSICSCUT_STATIC_QML_PLUGINS})
+  # Use native Windows Schannel TLS (no OpenSSL DLLs) and skip unused image
+  # format plugins (jpeg/tiff/webp).
+  qt_import_plugins(physicscut
+    EXCLUDE_BY_TYPE imageformats tls
+    INCLUDE Qt6::QSchannelBackendPlugin)
+endif()
+
+if(WIN32 AND PHYSICSCUT_PORTABLE)
+  get_filename_component(PHYSICSCUT_TOOLCHAIN_LIB_DIR "${MTMD_LIBRARY}" DIRECTORY)
+  get_filename_component(PHYSICSCUT_TOOLCHAIN_BIN_DIR "${PHYSICSCUT_TOOLCHAIN_LIB_DIR}/../bin" ABSOLUTE)
+  add_custom_command(TARGET physicscut POST_BUILD
+    COMMAND ${CMAKE_COMMAND}
+      -DEXE=$<TARGET_FILE:physicscut>
+      -DOUT_DIR=$<TARGET_FILE_DIR:physicscut>
+      -DBIN_DIR=${PHYSICSCUT_TOOLCHAIN_BIN_DIR}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/stage_portable.cmake
+    COMMENT "Staging portable runtime next to physicscut.exe")
+endif()
 
 enable_testing()
 add_executable(edit_test tests/edit_test.cpp)
@@ -92,6 +169,13 @@ qt_add_executable(ui_test tests/ui_test.cpp)
 target_compile_definitions(ui_test PRIVATE
   QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(ui_test PRIVATE Qt6::QuickTest physicscut_uiplugin physicscut_flags)
+if(PHYSICSCUT_QT_TYPE STREQUAL "STATIC_LIBRARY")
+  target_link_libraries(ui_test PRIVATE ${PHYSICSCUT_STATIC_QML_PLUGINS}
+    Qt6::QuickTestplugin Qt6::QuickTestplugin_init)
+  qt_import_plugins(ui_test
+    EXCLUDE_BY_TYPE imageformats tls
+    INCLUDE Qt6::QSchannelBackendPlugin Qt6::QOffscreenIntegrationPlugin)
+endif()
 add_test(NAME ui COMMAND ui_test -o -,txt)
 set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 

@@ -35,6 +35,7 @@ class Transcriber : public QObject {
   Q_PROPERTY(double progress READ progress NOTIFY stateChanged)
   Q_PROPERTY(QString error READ error NOTIFY stateChanged)
   Q_PROPERTY(CaptionList* captions READ captions CONSTANT)
+  Q_PROPERTY(QUrl configFile READ configFile CONSTANT)
   // A Sortformer model sits in the models folder and transcribe.cpp is found.
   Q_PROPERTY(bool canDiarize READ canDiarize NOTIFY modelsChanged)
 
@@ -59,6 +60,7 @@ class Transcriber : public QObject {
   [[nodiscard]] double progress() const { return progress_; }
   [[nodiscard]] QString error() const { return error_; }
   [[nodiscard]] CaptionList* captions() { return &captions_; }
+  [[nodiscard]] static QUrl configFile();
   [[nodiscard]] bool canDiarize() const {
     return !diar_model_.isEmpty() && !transcribe_dir_.isEmpty();
   }

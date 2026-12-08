@@ -16,12 +16,22 @@
     {
       "name": "debug",
       "inherits": "base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "PHYSICSCUT_PORTABLE": "OFF"
+      }
     },
     {
       "name": "release",
       "inherits": "base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+      "environment": {
+        "PATH": "C:/msys64/clang64/bin${pathListSep}$penv{PATH}"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_PREFIX_PATH": "C:/msys64/clang64/qt6-static;C:/msys64/clang64",
+        "PHYSICSCUT_PORTABLE": "ON"
+      }
     }
   ],
   "buildPresets": [

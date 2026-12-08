@@ -15,6 +15,7 @@ Popup {
     property var audioTrackLabels: []
     property int sourceHeight: 0
     required property CaptionList captions
+    property url configFile
 
     signal aboutToOverwrite()
     signal overwritten(url file)
@@ -82,6 +83,7 @@ Popup {
 
     Settings {
         id: prefs
+        location: dlg.configFile
         category: "export"
         property alias soft: softBox.checked
         property alias burn: burnBox.checked

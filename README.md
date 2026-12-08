@@ -71,28 +71,26 @@ Local speaker detection uses Sortformer via [transcribe.cpp](https://github.com/
 
 ## Building (Windows, MSYS2)
 
-1. Install [MSYS2](https://www.msys2.org/) into `C:\msys64` and open the **MSYS2 MINGW64** shell.
+The default `release` preset builds a portable `physicscut.exe` with Qt6 linked statically. Settings save to `physicscut.ini` beside the executable.
+
+1. Install [MSYS2](https://www.msys2.org/) into `C:\msys64` and open the **MSYS2 CLANG64** shell.
 2. Install the toolchain and libraries:
 
    ```bash
    pacman -S --needed \
-     mingw-w64-x86_64-clang \
-     mingw-w64-x86_64-cmake \
-     mingw-w64-x86_64-ninja \
-     mingw-w64-x86_64-qt6-base \
-     mingw-w64-x86_64-qt6-declarative \
-     mingw-w64-x86_64-qt6-multimedia \
-     mingw-w64-x86_64-qt6-multimedia-ffmpeg \
-     mingw-w64-x86_64-whisper.cpp \
-     mingw-w64-x86_64-llama.cpp \
-     mingw-w64-x86_64-ffmpeg
+     mingw-w64-clang-x86_64-clang \
+     mingw-w64-clang-x86_64-cmake \
+     mingw-w64-clang-x86_64-ninja \
+     mingw-w64-clang-x86_64-qt6-static \
+     mingw-w64-clang-x86_64-whisper.cpp \
+     mingw-w64-clang-x86_64-llama.cpp
    ```
 
-3. Build (replace `release` with `debug` for a debug build):
+3. Build (also stages the speech-to-text DLLs and `ffmpeg.exe`/`ffprobe.exe` beside `physicscut.exe`):
 
    ```bash
    cmake --preset release
-   cmake --build --preset release
+   cmake --build --preset release --target physicscut
    ```
 
 4. Optional: download the speaker detection runtime:
@@ -101,16 +99,9 @@ Local speaker detection uses Sortformer via [transcribe.cpp](https://github.com/
    bash scripts/fetch-transcribe.sh
    ```
 
-5. Run from the MSYS2 MINGW64 shell:
-
-   ```bash
-   build/Windows-release/physicscut.exe path/to/video.mp4
-   ```
-
-   Or from PowerShell:
+5. Run directly without extra `PATH` setup:
 
    ```powershell
-   $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
    .\build\Windows-release\physicscut.exe path\to\video.mp4
    ```
 

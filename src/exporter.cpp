@@ -9,7 +9,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
-#include <QStandardPaths>
 #include <QTimer>
 #include <QVariantMap>
 #include <algorithm>
@@ -19,12 +18,11 @@
 #include "captions.h"
 #include "export_plan.h"
 #include "timeline.h"
+#include "tool_path.h"
 
 namespace {
 
-QString Tool(const char* name) {
-  return QStandardPaths::findExecutable(QString::fromLatin1(name));
-}
+QString Tool(const char* name) { return physicscut::FindTool(name); }
 
 QStringList ToQt(const std::vector<std::string>& args) {
   QStringList out;
