@@ -1,10 +1,10 @@
 # physicscut
 
-Desktop video cutter with local speech-to-text captions.
+Desktop video cutter with local and cloud speech-to-text captions.
 
-- Split, trim, and cut ranges on a timeline with undo and redo. Playback skips cut sections.
-- Export with lossless stream copy (clip starts snap to keyframes) or frame-exact re-encoding via x264 or NVIDIA NVENC (H.264, HEVC, AV1). Export supports merged or separate clip files, audio track selection, and 90°/180°/270° rotation.
-- Transcribe one audio track or a mix of all tracks on your GPU with Vulkan using Whisper, NVIDIA Parakeet, or Qwen3-ASR. Edit captions in the app and export them as a subtitle track, burned in, or as `.srt`/`.vtt` files.
+- Cut, split, and trim clips on a waveform timeline with full undo/redo.
+- Export with lossless stream copy or re-encoding (x264, NVENC, VideoToolbox) as MP4 or MKV, with resolution, quality, rotation, audio, and separate-clip options.
+- Transcribe locally on your GPU (Whisper, Parakeet, Qwen3-ASR) or via OpenAI-compatible cloud APIs (OpenRouter, OpenAI, Groq, custom) with speaker detection. Edit and split captions, then export burned in (styled ASS), as a subtitle track, or as `.srt`/`.vtt`.
 
 ## Models
 
@@ -14,6 +14,14 @@ Put GGML model files in a `models` folder next to the executable, or select a fo
 - `qwen` and `asr`: llama.cpp (needs its matching `mmproj-` projector in the same folder)
 - `silero`: Silero voice activity detection
 - Everything else: whisper.cpp
+
+### Cloud API (OpenAI-compatible / OpenRouter)
+
+Switch the Captions panel to **Cloud API** to transcribe through any OpenAI-compatible `/audio/transcriptions` endpoint.
+
+1. Choose **OpenRouter**, **OpenAI**, **Groq**, or **Custom**. Available speech-to-text models and speaker support load automatically.
+2. Paste an API key or set `OPENROUTER_API_KEY`, `GROQ_API_KEY`, or `OPENAI_API_KEY` in your environment.
+3. Click **Transcribe**. Reported token and cost usage show in the panel.
 
 ### Tested models
 
@@ -35,17 +43,7 @@ parakeet-quantize bark-f16.bin models/ggml-bark-3.0-q8_0.bin q8_0
 
 ### Speaker detection
 
-Speaker detection uses Sortformer with the [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) runtime (MIT). physicscut loads it from its own directory so its ggml build stays separate.
-
-Run `bash scripts/fetch-transcribe.sh` to download and verify the runtime. In the app, enable "Tell speakers apart" before transcribing. After transcribing, you can rename speakers in the panel and include them in exports with "Speaker names in captions".
-
-### External API (OpenAI-compatible / OpenRouter)
-
-Switch the Captions panel from **Local model** to **Cloud API** to send compressed MP3 audio to any OpenAI-compatible `/audio/transcriptions` endpoint.
-
-1. Pick **OpenRouter**, **OpenAI**, **Groq**, or **Custom** in the Provider menu. physicscut queries the endpoint to populate available speech-to-text models and detects which models support speaker distinction.
-2. Paste your API key into the key field, or set `OPENROUTER_API_KEY` (or `GROQ_API_KEY` / `OPENAI_API_KEY`) in your environment and leave the field blank.
-3. Click **Transcribe**. physicscut encodes the selected audio track to 16 kHz mono MP3 and uploads it. It then shows reported token or cost usage and loads the captions into the editor.
+Local speaker detection uses Sortformer via [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT). Run `bash scripts/fetch-transcribe.sh` to install the runtime, then enable **Tell speakers apart** before transcribing.
 
 ## Shortcuts
 
