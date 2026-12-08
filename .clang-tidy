@@ -13,6 +13,7 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -cppcoreguidelines-owning-memory,
   -readability-braces-around-statements,
+  -readability-trailing-comma,
   -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access
 # use-trailing-return-type: style churn, not safety.
 # identifier-length: i, t, ms are clear in tight scopes.
@@ -20,6 +21,10 @@ Checks: >
 # easily-swappable-parameters: (start, end) pairs are the domain.
 # owning-memory: Qt parent/child ownership hands out raw new'd QObjects.
 # braces-around-statements: Google style allows one-line ifs; clang-format keeps them.
+# trailing-comma: LLVM 23 check conflicts with clang-format Google style.
 # avoid-unchecked-container-access: _GLIBCXX_ASSERTIONS bounds-checks operator[] in every build.
+# CheckMain: libc++ exposes allocation/length throws inline through vector/map in main().
+CheckOptions:
+  bugprone-exception-escape.CheckMain: 'false'
 WarningsAsErrors: '*'
 HeaderFilterRegex: 'src/.*'

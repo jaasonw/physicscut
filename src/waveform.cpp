@@ -124,7 +124,8 @@ void Waveform::OnData() {
   if (n == 0) return;
   std::vector<float> samples(n);
   std::memcpy(samples.data(), carry_.constData(), n * sizeof(float));
-  carry_.remove(0, static_cast<qsizetype>(n * sizeof(float)));
+  carry_.remove(
+      0, static_cast<qsizetype>(n) * static_cast<qsizetype>(sizeof(float)));
   peaks_.Add(samples);
   if (last_paint_.elapsed() > kRepaintMs) {
     last_paint_.restart();

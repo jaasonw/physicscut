@@ -31,5 +31,10 @@ Item {
             dlg.format = "mp4";
             dlg.close();
         }
+
+        function test_localPathPreservesLeadingSlashOnPosix() {
+            compare(dlg.localPath("file:///Users/test/clip.mp4"), "/Users/test/clip.mp4");
+            compare(dlg.localPath("file:///C:/videos/clip.mp4"), "C:/videos/clip.mp4");
+        }
     }
 }

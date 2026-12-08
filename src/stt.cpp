@@ -295,7 +295,12 @@ class QwenAsrModel final : public SttModel {
       const int n = llama_token_to_piece(
           vocab, token, piece.data(), static_cast<int>(piece.size()), 0, true);
       if (n > 0) out.append(piece.data(), static_cast<std::size_t>(n));
-      if (llama_decode(ctx_.get(), llama_batch_get_one(&token, 1)) != 0) {
+      // Older Windows/Linux llama.cpp packages lack llama_process.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+      const int rc = llama_decode(ctx_.get(), llama_batch_get_one(&token, 1));
+#pragma clang diagnostic pop
+      if (rc != 0) {
         return std::nullopt;
       }
     }

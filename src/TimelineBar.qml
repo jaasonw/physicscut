@@ -259,7 +259,7 @@ Item {
         Repeater {
             model: bar.timeline.clips
             delegate: Item {
-                id: clip
+                id: clipItem
                 required property var modelData
                 required property int index
                 x: bar.xOf(modelData.start)
@@ -268,20 +268,20 @@ Item {
                 readonly property bool whole: modelData.start === 0 && modelData.end === bar.timeline.duration
 
                 Rectangle {
-                    visible: !clip.whole
+                    visible: !clipItem.whole
                     width: 2
                     height: parent.height
                     color: Theme.accent
                 }
                 Rectangle {
-                    visible: !clip.whole
+                    visible: !clipItem.whole
                     x: parent.width - width
                     width: 2
                     height: parent.height
                     color: Theme.accent
                 }
                 Rectangle {
-                    visible: bar.hovered === clip.index && clip.width > 48
+                    visible: bar.hovered === clipItem.index && clipItem.width > 48
                     x: parent.width - width - bar.handleW - 4
                     y: 4
                     z: 3
@@ -299,7 +299,7 @@ Item {
                         id: removeArea
                         anchors.fill: parent
                         hoverEnabled: true
-                        onClicked: bar.timeline.remove(clip.index)
+                        onClicked: bar.timeline.remove(clipItem.index)
                     }
                 }
             }

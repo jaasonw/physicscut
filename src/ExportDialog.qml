@@ -64,7 +64,7 @@ Popup {
         const stem = dot > s.lastIndexOf("/") ? s.slice(0, dot) : s;
         return stem + "-cut." + format;
     }
-    function localPath(u) { return decodeURIComponent(u.toString().replace(/^file:\/{3}/, "")); }
+    function localPath(u) { return decodeURIComponent(u.toString().replace(/^file:\/\/(\/(?=[A-Za-z]:))?/, "")); }
 
     onOpened: {
         saved = "";
@@ -307,7 +307,10 @@ Popup {
                 font.pixelSize: 12
                 color: Theme.text
                 selectByMouse: true
-                onEditingFinished: dlg.output = "file:///" + text.replace(/\\/g, "/")
+                onEditingFinished: {
+                    const p = text.replace(/\\/g, "/");
+                    dlg.output = (p.startsWith("/") ? "file://" : "file:///") + p;
+                }
                 background: Rectangle { radius: Theme.radius; color: Theme.field; implicitHeight: 32 }
             }
             Btn { text: "Browse"; enabled: !exporter.busy; onClicked: saveDialog.open() }

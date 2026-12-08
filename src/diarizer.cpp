@@ -30,8 +30,13 @@ void Close(Handle h) { FreeLibrary(h); }
 using Handle = void*;
 
 Handle Open(const std::filesystem::path& path) {
+#ifdef __APPLE__
+  // macOS dyld has no dlmopen; two-level namespaces isolate symbols by image.
+  return dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+#else
   // A fresh link-map namespace keeps its libggml from binding to ours.
   return dlmopen(LM_ID_NEWLM, path.c_str(), RTLD_NOW | RTLD_LOCAL);
+#endif
 }
 void* Symbol(Handle h, const char* name) { return dlsym(h, name); }
 void Close(Handle h) { dlclose(h); }

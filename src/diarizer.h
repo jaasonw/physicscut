@@ -16,6 +16,9 @@ namespace physicscut {
 #ifdef _WIN32
 inline constexpr std::string_view kTranscribePlatform = "windows-x86_64-vulkan";
 inline constexpr std::string_view kTranscribeLib = "transcribe.dll";
+#elif defined(__APPLE__)
+inline constexpr std::string_view kTranscribePlatform = "macos-arm64-metal";
+inline constexpr std::string_view kTranscribeLib = "libtranscribe.dylib";
 #else
 inline constexpr std::string_view kTranscribePlatform = "linux-x86_64-vulkan";
 inline constexpr std::string_view kTranscribeLib = "libtranscribe.so";

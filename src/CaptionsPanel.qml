@@ -59,7 +59,7 @@ Rectangle {
     FolderDialog {
         id: folderDialog
         title: "Models folder"
-        onAccepted: panel.transcriber.modelsDir = decodeURIComponent(selectedFolder.toString().replace(/^file:\/{3}/, ""))
+        onAccepted: panel.transcriber.modelsDir = decodeURIComponent(selectedFolder.toString().replace(/^file:\/\/(\/(?=[A-Za-z]:))?/, ""))
     }
 
     ColumnLayout {

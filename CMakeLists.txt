@@ -22,7 +22,12 @@ target_compile_options(physicscut_flags INTERFACE
   -ftrivial-auto-var-init=pattern
   # Trap mode needs no sanitizer runtime, which mingw clang lacks.
   $<$<CONFIG:Debug>:-fsanitize=undefined -fsanitize-trap=undefined>)
-target_compile_definitions(physicscut_flags INTERFACE _GLIBCXX_ASSERTIONS)
+if(APPLE)
+  target_compile_definitions(physicscut_flags INTERFACE
+    _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST)
+else()
+  target_compile_definitions(physicscut_flags INTERFACE _GLIBCXX_ASSERTIONS)
+endif()
 
 add_library(physicscut_core STATIC src/edit.cpp src/export_plan.cpp src/captions.cpp
   src/peaks.cpp)
@@ -34,7 +39,8 @@ qt_add_library(physicscut_ui STATIC)
 set_source_files_properties(src/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(physicscut_ui
   URI Physicscut
-  OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Physicscut
+  # Nested under qml/ so Physicscut/ does not collide with physicscut on APFS.
+  OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/qml/Physicscut
   QML_FILES src/Main.qml src/Theme.qml src/Btn.qml src/Check.qml src/Select.qml src/Toggle.qml
     src/TitleBar.qml src/TimelineBar.qml src/ExportDialog.qml
     src/CaptionsPanel.qml
