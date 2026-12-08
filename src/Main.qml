@@ -210,6 +210,15 @@ ApplicationWindow {
     Shortcut { sequence: "S"; autoRepeat: false; enabled: win.editing; onActivated: timeline.split(player.position) }
     Shortcut { sequence: "Z"; autoRepeat: false; enabled: win.editing; onActivated: timelineBar.toggleZoom() }
     Shortcut { sequence: "C"; autoRepeat: false; enabled: win.editing; onActivated: transcriber.captions.insertAt(player.position, player.duration) }
+    Shortcut {
+        sequence: "Shift+C"
+        autoRepeat: false
+        enabled: win.editing
+        onActivated: {
+            const i = transcriber.captions.indexAt(player.position);
+            if (i >= 0) transcriber.captions.split(i, player.position);
+        }
+    }
     Shortcut { sequences: ["X", StandardKey.Delete, "Backspace"]; autoRepeat: false; enabled: win.editing; onActivated: win.removeOrRestore() }
     // Matches omacut's Ctrl+Space / Ctrl+Shift+Space (Alt on macOS) while keeping I / O.
     Shortcut { sequences: win.isMac ? ["Alt+Space", "Ctrl+Space", "I"] : ["Ctrl+Space", "I"]; autoRepeat: false; enabled: win.editing; onActivated: win.trimToPlayhead(true) }
@@ -583,6 +592,7 @@ ApplicationWindow {
                 trackCount: player.audioTracks.length
                 position: player.position
                 duration: player.duration
+                playing: player.playing
                 onSeek: ms => player.position = ms
             }
         }
@@ -668,6 +678,7 @@ ApplicationWindow {
                         { keys: win.isMac ? "⌘Z" : "Ctrl Z", action: win.isMac ? "Undo (⇧⌘Z redo)" : "Undo (Ctrl Shift Z / Ctrl Y redo)" },
                         { keys: "Z", action: "Zoom timeline (Ctrl+wheel zoom, wheel scroll)" },
                         { keys: "C", action: "Add caption at playhead" },
+                        { keys: win.isMac ? "⇧C" : "Shift C", action: "Split caption at playhead" },
                         { keys: "M", action: "Mute / unmute (↑ / ↓ volume)" },
                         { keys: "- / +", action: "Slower / faster playback" },
                         { keys: win.isMac ? "⌘O" : "Ctrl O", action: "Open a video" },

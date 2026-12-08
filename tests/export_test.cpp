@@ -191,6 +191,7 @@ class ExportTest : public QObject {
                     &timeline_, &named,
                     {{"lossless", false},
                      {"audioTracks", 2},
+                     {"burn", true},
                      {"srt", true},
                      {"names", true}}));
     QVERIFY(done.wait(60'000) && done.first().first().toBool());

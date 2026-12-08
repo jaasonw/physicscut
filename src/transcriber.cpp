@@ -2,12 +2,15 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QNetworkRequest>
 #include <QProcess>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QVariantMap>
 #include <cstring>
 #include <mutex>
+
+#include "remote_stt.h"
 
 namespace {
 
@@ -72,7 +75,11 @@ Transcriber::Transcriber(QObject* parent) : QObject(parent) {
   refreshModels();
 }
 
-Transcriber::~Transcriber() { abort_ = true; }
+Transcriber::~Transcriber() {
+  abort_ = true;
+  if (reply_ != nullptr) reply_->abort();
+  if (models_reply_ != nullptr) models_reply_->abort();
+}
 
 void Transcriber::setModelsDir(const QString& dir) {
   if (dir == models_dir_) return;
@@ -141,7 +148,213 @@ bool Transcriber::start(const QUrl& source, const QString& modelPath, int track,
   return true;
 }
 
-void Transcriber::cancel() { abort_ = true; }
+void Transcriber::cancel() {
+  abort_ = true;
+  if (reply_ != nullptr) reply_->abort();
+}
+
+void Transcriber::fetchRemoteModels(const QString& baseUrl,
+                                    const QString& apiKey) {
+  if (models_reply_ != nullptr) {
+    models_reply_->abort();
+    models_reply_ = nullptr;
+  }
+  const QUrl url = physicscut::ModelsUrl(baseUrl);
+  if (!url.isValid() || (url.scheme() != "http" && url.scheme() != "https")) {
+    remote_models_.clear();
+    emit remoteModelsChanged();
+    return;
+  }
+  QNetworkRequest req(url);
+  const QString key = physicscut::ResolveApiKey(apiKey, url);
+  if (!key.isEmpty()) {
+    req.setRawHeader("Authorization", "Bearer " + key.toUtf8());
+  }
+  req.setRawHeader("HTTP-Referer", "https://github.com/jaasonw/physicscut");
+  req.setRawHeader("X-Title", "physicscut");
+  QNetworkReply* reply = net_.get(req);
+  models_reply_ = reply;
+  emit remoteModelsChanged();
+
+  connect(reply, &QNetworkReply::finished, this, [this, reply, url] {
+    reply->deleteLater();
+    if (models_reply_ != reply) return;
+    models_reply_ = nullptr;
+    QVariantList next;
+    if (reply->error() == QNetworkReply::NoError) {
+      for (const physicscut::RemoteModelInfo& m :
+           physicscut::ParseRemoteModels(reply->readAll(), url)) {
+        next.append(QVariantMap{{"id", m.id},
+                                {"name", m.name},
+                                {"canDiarize", m.can_diarize},
+                                {"verboseJson", m.verbose_json}});
+      }
+    }
+    remote_models_ = std::move(next);
+    emit remoteModelsChanged();
+  });
+}
+
+bool Transcriber::startRemote(const QUrl& source, const QString& baseUrl,
+                              const QString& apiKey, const QString& model,
+                              int track, int trackCount,
+                              const QString& language, qint64 durationMs,
+                              bool diarize, bool verboseJson) {
+  if (busy_) return false;
+  error_.clear();
+  const QUrl url = physicscut::TranscriptionsUrl(baseUrl);
+  if (!url.isValid() || (url.scheme() != "http" && url.scheme() != "https")) {
+    error_ = "Enter a valid http(s) API base URL.";
+    emit stateChanged();
+    return false;
+  }
+  if (model.trimmed().isEmpty()) {
+    error_ = "Enter a model name.";
+    emit stateChanged();
+    return false;
+  }
+  const QString key = physicscut::ResolveApiKey(apiKey, url);
+  const QString host = url.host().toLower();
+  const bool local_host =
+      host == "localhost" || host == "127.0.0.1" || host == "::1";
+  if (key.isEmpty() && !local_host) {
+    error_ =
+        "Enter an API key (or set OPENROUTER_API_KEY / GROQ_API_KEY / "
+        "OPENAI_API_KEY).";
+    emit stateChanged();
+    return false;
+  }
+  remote_url_ = url;
+  remote_key_ = key;
+  remote_model_ = model.trimmed();
+  remote_lang_ = language;
+  remote_duration_ = durationMs;
+  remote_diarize_ = diarize;
+  remote_verbose_ = verboseJson;
+  remote_mp3_.clear();
+
+  busy_ = true;
+  abort_ = false;
+  status_ = "Encoding audio";
+  progress_ = 0;
+  emit stateChanged();
+  worker_ = std::jthread(&Transcriber::EncodeRemoteAudio, this,
+                         source.toLocalFile(), track, trackCount);
+  return true;
+}
+
+void Transcriber::EncodeRemoteAudio(const QString& source, int track,
+                                    int track_count) {
+  const QString ffmpeg = QStandardPaths::findExecutable("ffmpeg");
+  if (ffmpeg.isEmpty()) {
+    Finish(std::nullopt, "ffmpeg was not found on PATH.");
+    return;
+  }
+  QProcess ff;
+  ff.start(ffmpeg, ToQt(physicscut::AudioEncodeArgs(source.toStdString(), track,
+                                                    track_count)));
+  QByteArray mp3;
+  while (!ff.waitForFinished(100)) {
+    if (ff.state() == QProcess::NotRunning) break;
+    mp3 += ff.readAllStandardOutput();
+    if (abort_) {
+      ff.kill();
+      ff.waitForFinished();
+      Finish(std::nullopt, {});
+      return;
+    }
+  }
+  mp3 += ff.readAllStandardOutput();
+  if (ff.exitStatus() != QProcess::NormalExit || ff.exitCode() != 0) {
+    const QString why = QString::fromUtf8(ff.readAllStandardError()).trimmed();
+    Finish(std::nullopt,
+           "Could not encode audio." + (why.isEmpty() ? "" : "\n" + why));
+    return;
+  }
+  if (mp3.isEmpty()) {
+    Finish(std::nullopt, "That track has no audio.");
+    return;
+  }
+  QMetaObject::invokeMethod(
+      this,
+      [this, mp3 = std::move(mp3)]() mutable {
+        if (abort_) {
+          Finish(std::nullopt, {});
+          return;
+        }
+        remote_mp3_ = std::move(mp3);
+        SendRemoteRequest(remote_verbose_);
+      },
+      Qt::QueuedConnection);
+}
+
+void Transcriber::SendRemoteRequest(bool verbose_json) {
+  status_ = "Uploading audio";
+  progress_ = 0;
+  emit stateChanged();
+
+  QNetworkRequest req(remote_url_);
+  if (!remote_key_.isEmpty()) {
+    req.setRawHeader("Authorization", "Bearer " + remote_key_.toUtf8());
+  }
+  req.setRawHeader("HTTP-Referer", "https://github.com/jaasonw/physicscut");
+  req.setRawHeader("X-Title", "physicscut");
+
+  QHttpMultiPart* mp = physicscut::BuildTranscriptionMultipart(
+      remote_mp3_, remote_model_, remote_lang_, verbose_json, remote_diarize_,
+      nullptr);
+  QNetworkReply* reply = net_.post(req, mp);
+  mp->setParent(reply);
+  reply_ = reply;
+
+  connect(reply, &QNetworkReply::uploadProgress, this,
+          [this](qint64 sent, qint64 total) {
+            if (total <= 0) return;
+            progress_ = static_cast<double>(sent) / static_cast<double>(total);
+            status_ = sent >= total ? "Transcribing" : "Uploading audio";
+            emit stateChanged();
+          });
+  connect(reply, &QNetworkReply::finished, this, [this, reply, verbose_json] {
+    OnRemoteFinished(reply, verbose_json);
+  });
+}
+
+void Transcriber::OnRemoteFinished(QNetworkReply* reply, bool verbose_json) {
+  reply->deleteLater();
+  if (reply_ == reply) reply_ = nullptr;
+  if (abort_) {
+    remote_mp3_.clear();
+    Finish(std::nullopt, {});
+    return;
+  }
+  const int http =
+      reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+  const QByteArray body = reply->readAll();
+  // Some models (e.g. gpt-4o-transcribe) reject verbose_json with HTTP 400.
+  if (http == 400 && verbose_json && !remote_mp3_.isEmpty()) {
+    SendRemoteRequest(false);
+    return;
+  }
+  remote_mp3_.clear();
+  QString parse_err;
+  if (auto parsed =
+          physicscut::ParseOpenAiTranscript(body, remote_duration_, &parse_err);
+      parsed && reply->error() == QNetworkReply::NoError) {
+    last_usage_ = physicscut::FormatUsage(parsed->usage);
+    if (parsed->usage.total_tokens > 0) {
+      session_tokens_ += parsed->usage.total_tokens;
+    }
+    if (parsed->usage.cost_usd >= 0) session_cost_ += parsed->usage.cost_usd;
+    Finish(std::move(parsed->captions), {}, parsed->speakers, last_usage_);
+    return;
+  }
+  QString msg = parse_err;
+  if (msg.isEmpty() || msg == "Invalid JSON response from server.") {
+    msg = http > 0 ? QString("HTTP %1: %2").arg(http).arg(reply->errorString())
+                   : reply->errorString();
+  }
+  Finish(std::nullopt, msg);
+}
 
 void Transcriber::Post(const QString& status, double progress) {
   QMetaObject::invokeMethod(
@@ -155,11 +368,12 @@ void Transcriber::Post(const QString& status, double progress) {
 }
 
 void Transcriber::Finish(std::optional<std::vector<physicscut::Caption>> result,
-                         QString error, int speakers) {
+                         QString error, int speakers,
+                         const QString& usage_note) {
   QMetaObject::invokeMethod(
       this,
-      [this, result = std::move(result), error = std::move(error),
-       speakers]() mutable {
+      [this, result = std::move(result), error = std::move(error), speakers,
+       usage_note]() mutable {
         busy_ = false;
         progress_ = 0;
         error_ = error;
@@ -167,6 +381,7 @@ void Transcriber::Finish(std::optional<std::vector<physicscut::Caption>> result,
         if (result) {
           status_ = QString("%1 captions").arg(result->size());
           if (speakers > 0) status_ += QString(", %1 speakers").arg(speakers);
+          if (!usage_note.isEmpty()) status_ += " · " + usage_note;
           captions_.Reset(std::move(*result), speakers);
         }
         emit stateChanged();

@@ -40,6 +40,23 @@ void Formats() {
         "2\n01:02:03,004 --> 01:02:04,000\nBye\n\n");
   CHECK(physicscut::ToVtt(c).starts_with(
       "WEBVTT\n\n00:00:01.500 --> 00:00:03.250\n"));
+
+  const Caps styled{
+      {1'500, 3'250, "Hello {world}\nline 2", 1},
+      {4'000, 5'000, "No speaker", 0},
+  };
+  const std::string ass = physicscut::ToAss(styled, {"Jay"}, true);
+  CHECK(ass.find("PlayResX: 1920") != std::string::npos);
+  CHECK(ass.find("&H47000000,-1,0,0,0,100,100,0,0,4,0,12,") !=
+        std::string::npos);
+  CHECK(
+      ass.find("Dialogue: 0,0:00:01.50,0:00:03.25,Default,,0,0,0,,"
+               "{\\c&HF1B265&}Jay{\\c&HFFFFFF&}  Hello \\{world\\}\\Nline 2") !=
+      std::string::npos);
+  CHECK(ass.find("Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,"
+                 "No speaker") != std::string::npos);
+  const std::string ass_no_names = physicscut::ToAss(styled, {"Jay"}, false);
+  CHECK(ass_no_names.find("Jay") == std::string::npos);
 }
 
 void Remapping() {
@@ -165,6 +182,30 @@ void Editing() {
   CHECK(physicscut::InsertCaption(ins, 9'000, 10'000) == 3U);
   CHECK(ins.back().end == 10'000);  // capped by the media length
   CHECK(!physicscut::InsertCaption(ins, 9'950, 10'000));  // too little room
+
+  // Midpoint word-boundary split preserves speaker and splits proportionally.
+  Caps sp{{1'000, 3'000, "First half second half", 2}};
+  CHECK(physicscut::SplitCaption(sp, 0));
+  CHECK(sp.size() == 2);
+  CHECK(sp[0].start == 1'000);
+  CHECK(sp[0].end == sp[1].start);
+  CHECK(sp[1].end == 3'000);
+  CHECK(sp[0].text == "First half");
+  CHECK(sp[1].text == "second half");
+  CHECK(sp[0].speaker == 2 && sp[1].speaker == 2);
+
+  // Explicit playhead time and cursor split.
+  Caps sp_time{{1'000, 5'000, "One two three four", 1}};
+  CHECK(physicscut::SplitCaption(sp_time, 0, 2'000, 3));
+  CHECK(sp_time.size() == 2);
+  CHECK(sp_time[0].end == 2'000 && sp_time[1].start == 2'000);
+  CHECK(sp_time[0].text == "One");
+  CHECK(sp_time[1].text == "two three four");
+
+  // Too short to leave two kMinCaption pieces.
+  Caps tiny{{0, 399, "short", 0}};
+  CHECK(!physicscut::SplitCaption(tiny, 0));
+  CHECK(!physicscut::SplitCaption(tiny, 5));
 }
 
 void Peaks() {
@@ -193,6 +234,10 @@ void Decode() {
         mix.end());
   const auto single = physicscut::AudioDecodeArgs("in.mp4", -1, 1);
   CHECK(std::ranges::find(single, "0:a:0") != single.end());
+
+  const auto mp3 = physicscut::AudioEncodeArgs("in.mp4", 1, 2);
+  CHECK(std::ranges::find(mp3, "0:a:1") != mp3.end());
+  CHECK(std::ranges::find(mp3, "libmp3lame") != mp3.end());
 }
 
 }  // namespace

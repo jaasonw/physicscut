@@ -39,6 +39,11 @@ std::vector<Caption> GroupWords(const std::vector<Word>& words,
 
 std::string ToSrt(const std::vector<Caption>& captions);
 std::string ToVtt(const std::vector<Caption>& captions);
+// Styled ASS matching the preview overlay (translucent dark box + colored
+// speaker names) for ffmpeg burn-in.
+std::string ToAss(const std::vector<Caption>& captions,
+                  const std::vector<std::string>& speaker_names = {},
+                  bool include_names = true);
 
 // Moves source-time captions onto the output timeline of `clips` (sorted
 // keep-ranges). Captions entirely inside cuts are dropped; ones spanning a
@@ -74,6 +79,13 @@ bool MoveCaption(std::vector<Caption>& captions, std::size_t i, Ms start,
 // starts. Returns its index; nullopt when `at` is taken or there's no room.
 std::optional<std::size_t> InsertCaption(std::vector<Caption>& captions, Ms at,
                                          Ms limit, Ms length = 2000);
+
+// Splits caption i into two touching captions with the same speaker.
+// text_pos in (0, text.size()) splits text there; otherwise at the nearest word
+// boundary. at_ms inside [start + kMinCaption, end - kMinCaption] splits time
+// there; otherwise proportionally to text length. False if too short.
+bool SplitCaption(std::vector<Caption>& captions, std::size_t i, Ms at_ms = -1,
+                  int text_pos = -1);
 
 // Index of the caption showing at t, or -1.
 int CaptionAt(const std::vector<Caption>& captions, Ms t);
@@ -111,6 +123,11 @@ std::string ModelName(std::string_view filename);
 // ffmpeg args decoding one audio track (or all mixed when track < 0) to
 // 16 kHz mono float PCM on stdout.
 std::vector<std::string> AudioDecodeArgs(std::string_view source, int track,
+                                         int track_count);
+
+// ffmpeg args encoding one audio track (or all mixed when track < 0) to
+// 16 kHz mono 64 kbps MP3 on stdout for cloud transcription uploads.
+std::vector<std::string> AudioEncodeArgs(std::string_view source, int track,
                                          int track_count);
 
 }  // namespace physicscut

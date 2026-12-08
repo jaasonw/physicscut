@@ -1,6 +1,7 @@
 #include "captions.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <format>
@@ -35,6 +36,30 @@ std::string Stamp(Ms ms, char sep) {
   ms = std::max<Ms>(0, ms);
   return std::format("{:02}:{:02}:{:02}{}{:03}", ms / 3'600'000,
                      ms / 60'000 % 60, ms / 1000 % 60, sep, ms % 1000);
+}
+
+// H:MM:SS.cc (ASS centiseconds)
+std::string AssStamp(Ms ms) {
+  ms = std::max<Ms>(0, ms);
+  return std::format("{}:{:02}:{:02}.{:02}", ms / 3'600'000, (ms / 60'000) % 60,
+                     (ms / 1000) % 60, (ms % 1000) / 10);
+}
+
+std::string AssEscape(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (const char ch : text) {
+    if (ch == '\r') continue;
+    if (ch == '\n') {
+      out += "\\N";
+    } else if (ch == '{' || ch == '}') {
+      out += '\\';
+      out += ch;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
 }
 
 }  // namespace
@@ -82,6 +107,48 @@ std::string ToVtt(const std::vector<Caption>& captions) {
   for (const Caption& c : captions) {
     out += std::format("{} --> {}\n{}\n\n", Stamp(c.start, '.'),
                        Stamp(c.end, '.'), c.text);
+  }
+  return out;
+}
+
+std::string ToAss(const std::vector<Caption>& captions,
+                  const std::vector<std::string>& speaker_names,
+                  bool include_names) {
+  // Matches Theme.speakerInk (#65B2F1, #6FC082, #D79F4C, #ED8B8B) in ASS BGR.
+  constexpr std::array<std::string_view, 4> kSpeakerBgr = {"F1B265", "82C06F",
+                                                           "4C9FD7", "8B8BED"};
+  std::string out =
+      "[Script Info]\n"
+      "ScriptType: v4.00+\n"
+      "PlayResX: 1920\n"
+      "PlayResY: 1080\n"
+      "ScaledBorderAndShadow: yes\n"
+      "\n"
+      "[V4+ Styles]\n"
+      "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+      "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, "
+      "ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+      "MarginL, MarginR, MarginV, Encoding\n"
+      // BorderStyle=4 (libass): one unified BackColour box padded by Shadow,
+      // avoiding overlapping per-run boxes when speaker colors change inline.
+      "Style: Default,Geist,43,&H00FFFFFF,&H00FFFFFF,&H00000000,&H47000000,"
+      "-1,0,0,0,100,100,0,0,4,0,12,2,80,80,76,1\n"
+      "\n"
+      "[Events]\n"
+      "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
+      "Effect, Text\n";
+  for (const Caption& c : captions) {
+    std::string body = AssEscape(c.text);
+    if (include_names && c.speaker > 0) {
+      const auto idx = static_cast<std::size_t>(c.speaker - 1);
+      if (idx < speaker_names.size() && !speaker_names.at(idx).empty()) {
+        const std::string_view color = kSpeakerBgr.at(idx % kSpeakerBgr.size());
+        body = std::format("{{\\c&H{}&}}{}{{\\c&HFFFFFF&}}  {}", color,
+                           AssEscape(speaker_names.at(idx)), body);
+      }
+    }
+    out += std::format("Dialogue: 0,{},{},Default,,0,0,0,,{}\n",
+                       AssStamp(c.start), AssStamp(c.end), body);
   }
   return out;
 }
@@ -154,6 +221,33 @@ std::vector<Caption> WithSpeakerNames(const std::vector<Caption>& captions,
 
 namespace {
 
+std::size_t SplitIndex(std::string_view text, int text_pos, double ratio) {
+  if (text.empty()) return 0;
+  std::size_t cut = 0;
+  if (text_pos > 0 && static_cast<std::size_t>(text_pos) < text.size()) {
+    cut = static_cast<std::size_t>(text_pos);
+  } else {
+    const auto target = static_cast<std::size_t>(
+        std::clamp(ratio, 0.0, 1.0) * static_cast<double>(text.size()));
+    std::size_t best = std::string_view::npos;
+    std::size_t best_dist = text.size();
+    for (std::size_t p = 0; p < text.size(); ++p) {
+      if (text[p] != ' ' && text[p] != '\n') continue;
+      const std::size_t dist = p > target ? p - target : target - p;
+      if (dist < best_dist) {
+        best_dist = dist;
+        best = p;
+      }
+    }
+    cut = best != std::string_view::npos ? best : target;
+  }
+  // Never slice inside a UTF-8 continuation byte.
+  while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0U) == 0x80U) {
+    --cut;
+  }
+  return cut;
+}
+
 // Where caption i may sit. Tolerates captions that already overlap.
 std::pair<Ms, Ms> Room(const std::vector<Caption>& c, std::size_t i, Ms limit) {
   const Caption& cur = c.at(i);
@@ -202,6 +296,48 @@ std::optional<std::size_t> InsertCaption(std::vector<Caption>& captions, Ms at,
   if (end - at < kMinCaption) return std::nullopt;
   const auto it = captions.insert(next, {.start = at, .end = end, .text = {}});
   return static_cast<std::size_t>(it - captions.begin());
+}
+
+bool SplitCaption(std::vector<Caption>& captions, std::size_t i, Ms at_ms,
+                  int text_pos) {
+  if (i >= captions.size()) return false;
+  const Caption orig = captions.at(i);
+  const Ms span = orig.end - orig.start;
+  if (span < 2 * kMinCaption) return false;
+
+  const Ms lo = orig.start + kMinCaption;
+  const Ms hi = orig.end - kMinCaption;
+  const bool has_time = at_ms >= lo && at_ms <= hi;
+  const double time_ratio = has_time ? static_cast<double>(at_ms - orig.start) /
+                                           static_cast<double>(span)
+                                     : 0.5;
+
+  const std::size_t cut = SplitIndex(orig.text, text_pos, time_ratio);
+  const std::string_view view = orig.text;
+  std::string left(Trim(view.substr(0, cut)));
+  std::string right(Trim(view.substr(cut)));
+
+  Ms mid = at_ms;
+  if (!has_time) {
+    const std::size_t total = left.size() + right.size();
+    const double text_ratio = total > 0 ? static_cast<double>(left.size()) /
+                                              static_cast<double>(total)
+                                        : 0.5;
+    mid = std::clamp(
+        orig.start + static_cast<Ms>(text_ratio * static_cast<double>(span)),
+        lo, hi);
+  }
+
+  captions.at(i) = {.start = orig.start,
+                    .end = mid,
+                    .text = std::move(left),
+                    .speaker = orig.speaker};
+  captions.insert(captions.begin() + static_cast<std::ptrdiff_t>(i + 1),
+                  {.start = mid,
+                   .end = orig.end,
+                   .text = std::move(right),
+                   .speaker = orig.speaker});
+  return true;
 }
 
 int CaptionAt(const std::vector<Caption>& captions, Ms t) {
@@ -289,8 +425,10 @@ std::string ModelName(std::string_view filename) {
   return std::string(filename);
 }
 
-std::vector<std::string> AudioDecodeArgs(std::string_view source, int track,
-                                         int track_count) {
+namespace {
+
+std::vector<std::string> AudioInputArgs(std::string_view source, int track,
+                                        int track_count) {
   std::vector<std::string> args = {"-hide_banner", "-v", "error", "-i",
                                    std::string(source)};
   if (track < 0 && track_count > 1) {
@@ -302,8 +440,24 @@ std::vector<std::string> AudioDecodeArgs(std::string_view source, int track,
     args.insert(args.end(),
                 {"-map", std::format("0:a:{}", std::max(0, track))});
   }
+  return args;
+}
+
+}  // namespace
+
+std::vector<std::string> AudioDecodeArgs(std::string_view source, int track,
+                                         int track_count) {
+  auto args = AudioInputArgs(source, track, track_count);
   args.insert(args.end(),
               {"-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"});
+  return args;
+}
+
+std::vector<std::string> AudioEncodeArgs(std::string_view source, int track,
+                                         int track_count) {
+  auto args = AudioInputArgs(source, track, track_count);
+  args.insert(args.end(), {"-ac", "1", "-ar", "16000", "-c:a", "libmp3lame",
+                           "-b:a", "64k", "-f", "mp3", "pipe:1"});
   return args;
 }
 

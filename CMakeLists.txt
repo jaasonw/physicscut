@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Quick)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Network)
 find_package(whisper REQUIRED)
 find_package(parakeet REQUIRED)
 find_package(llama REQUIRED)
@@ -47,11 +47,12 @@ qt_add_qml_module(physicscut_ui
   SOURCES src/timeline.h src/timeline.cpp src/exporter.h src/exporter.cpp
     src/caption_list.h src/caption_list.cpp src/transcriber.h src/transcriber.cpp
     src/stt.h src/stt.cpp src/diarizer.h src/diarizer.cpp
+    src/remote_stt.h src/remote_stt.cpp
     src/waveform.h src/waveform.cpp src/history.h src/history.cpp
   RESOURCES assets/fonts/Geist.ttf assets/fonts/GeistMono.ttf)
 # transcribe.cpp is loaded at runtime; only its header is needed here.
 target_include_directories(physicscut_ui PRIVATE third_party/transcribe/include)
-target_link_libraries(physicscut_ui PRIVATE Qt6::Quick physicscut_core whisper parakeet
+target_link_libraries(physicscut_ui PRIVATE Qt6::Quick Qt6::Network physicscut_core whisper parakeet
   llama ${MTMD_LIBRARY})
 
 qt_add_executable(physicscut WIN32 src/main.cpp)
@@ -73,6 +74,10 @@ qt_add_executable(export_test tests/export_test.cpp)
 target_link_libraries(export_test PRIVATE Qt6::Test Qt6::Quick physicscut_ui physicscut_core)
 add_test(NAME export COMMAND export_test)
 
+qt_add_executable(remote_stt_test tests/remote_stt_test.cpp)
+target_link_libraries(remote_stt_test PRIVATE Qt6::Test Qt6::Network physicscut_ui physicscut_core)
+add_test(NAME remote_stt COMMAND remote_stt_test)
+
 set(PHYSICSCUT_TEST_MODELS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/models CACHE PATH
   "Models for transcribe_test (point at a local copy when the source is on a slow share)")
 qt_add_executable(transcribe_test tests/transcribe_test.cpp)
@@ -92,5 +97,5 @@ set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Qt's import scan walks the whole source tree (clips, models, build dirs):
 # minutes over SMB. Qt is shared and Q_IMPORT_QML_PLUGIN pulls in our module.
-set_target_properties(physicscut export_test transcribe_test ui_test PROPERTIES
+set_target_properties(physicscut export_test remote_stt_test transcribe_test ui_test PROPERTIES
   QT_QML_MODULE_NO_IMPORT_SCAN TRUE)

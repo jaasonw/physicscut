@@ -33,16 +33,15 @@ QStringList ToQt(const std::vector<std::string>& args) {
   return out;
 }
 
-// Captions moved onto the output timeline, optionally with speaker names.
+// Captions moved onto the output timeline, dropping empty lines.
 std::vector<physicscut::Caption> OutputCaptions(
     const CaptionList* captions,
-    const std::vector<physicscut::Range>& out_clips, bool names) {
+    const std::vector<physicscut::Range>& out_clips) {
   if (captions == nullptr) return {};
   auto out = physicscut::Remap(captions->items(), out_clips);
   std::erase_if(out,
                 [](const physicscut::Caption& c) { return c.text.empty(); });
-  return names ? physicscut::WithSpeakerNames(out, captions->speakerNames())
-               : out;
+  return out;
 }
 
 // Existing video display rotation (CCW degrees as ffprobe reports), or 0.
@@ -299,7 +298,9 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
   quality_ = options.value("quality", 0).toInt();
   encoder_ = options.value("encoder", "libx264").toString();
   const bool separate = options.value("separate").toBool();
-  const bool names = options.value("names").toBool();
+  include_names_ = options.value("names").toBool();
+  speaker_names_ = captions != nullptr ? captions->speakerNames()
+                                       : std::vector<std::string>{};
   overwrite_ = options.value("overwrite").toBool();
   replacing_ = false;
 
@@ -332,7 +333,7 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
     return false;
   }
 
-  if (!QueueJobs(base_output, clips, captions, separate, names)) return false;
+  if (!QueueJobs(base_output, clips, captions, separate)) return false;
 
   source_rotation_ = lossless_ && (rotation_ % 360) != 0
                          ? ReadSourceRotation(Tool("ffprobe"), src_)
@@ -344,7 +345,7 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
 
 bool Exporter::QueueJobs(const QString& base_output,
                          const std::vector<physicscut::Range>& clips,
-                         CaptionList* captions, bool separate, bool names) {
+                         CaptionList* captions, bool separate) {
   const auto out_clips =
       lossless_ ? physicscut::SnapStarts(clips, keyframes_) : clips;
   total_ = 0;
@@ -364,7 +365,7 @@ bool Exporter::QueueJobs(const QString& base_output,
       jobs_.push_back({.output = path,
                        .clips = one_clip,
                        .out_clips = one_out,
-                       .captions = OutputCaptions(captions, one_out, names),
+                       .captions = OutputCaptions(captions, one_out),
                        .duration = dur});
     }
     return true;
@@ -386,8 +387,46 @@ bool Exporter::QueueJobs(const QString& base_output,
   jobs_.push_back({.output = job_out,
                    .clips = clips,
                    .out_clips = out_clips,
-                   .captions = OutputCaptions(captions, out_clips, names),
+                   .captions = OutputCaptions(captions, out_clips),
                    .duration = total_});
+  return true;
+}
+
+std::vector<physicscut::Caption> Exporter::PlainCaptions() const {
+  return include_names_
+             ? physicscut::WithSpeakerNames(captions_, speaker_names_)
+             : captions_;
+}
+
+bool Exporter::PrepareSubtitles(physicscut::Subtitles& subs) {
+  if (captions_.empty() || (!soft_ && !burn_)) return true;
+  const auto write_temp =
+      [](const char* tmpl,
+         const std::string& content) -> std::unique_ptr<QTemporaryFile> {
+    auto file = std::make_unique<QTemporaryFile>(QDir::temp().filePath(tmpl));
+    if (!file->open()) return nullptr;
+    file->write(content.data(), static_cast<qint64>(content.size()));
+    file->close();
+    return file;
+  };
+  if (soft_) {
+    subs_ =
+        write_temp("physicscut-XXXXXX.srt", physicscut::ToSrt(PlainCaptions()));
+    if (!subs_) return false;
+    subs.soft = QFileInfo(subs_->fileName()).absoluteFilePath().toStdString();
+  }
+  if (burn_) {
+    burn_subs_ = write_temp(
+        "physicscut-XXXXXX.ass",
+        physicscut::ToAss(captions_, speaker_names_, include_names_));
+    if (!burn_subs_) {
+      subs_ = nullptr;
+      return false;
+    }
+    const QFileInfo info(burn_subs_->fileName());
+    subs.burn = info.fileName().toStdString();
+    run_.setWorkingDirectory(info.absolutePath());
+  }
   return true;
 }
 
@@ -402,22 +441,10 @@ void Exporter::StartNextJob() {
 
   physicscut::Subtitles subs;
   run_.setWorkingDirectory({});
-  if (!captions_.empty() && (soft_ || burn_)) {
-    subs_ = std::make_unique<QTemporaryFile>(
-        QDir::temp().filePath("physicscut-XXXXXX.srt"));
-    if (!subs_->open()) {
-      jobs_.clear();
-      Fail("Could not write a temporary file.");
-      return;
-    }
-    subs_->write(physicscut::ToSrt(captions_).c_str());
-    subs_->close();
-    const QFileInfo info(subs_->fileName());
-    if (soft_) subs.soft = info.absoluteFilePath().toStdString();
-    if (burn_) {
-      subs.burn = info.fileName().toStdString();
-      run_.setWorkingDirectory(info.absolutePath());
-    }
+  if (!PrepareSubtitles(subs)) {
+    jobs_.clear();
+    Fail("Could not write a temporary file.");
+    return;
   }
 
   std::vector<std::string> args;
@@ -425,6 +452,7 @@ void Exporter::StartNextJob() {
     script_ = std::make_unique<QTemporaryFile>();
     if (!script_->open()) {
       subs_ = nullptr;
+      burn_subs_ = nullptr;
       jobs_.clear();
       Fail("Could not write a temporary file.");
       return;
@@ -453,6 +481,7 @@ void Exporter::cancel() {
 }
 
 void Exporter::WriteSidecars() {
+  if (!sidecar_srt_ && !sidecar_vtt_) return;
   const QFileInfo out(output_);
   const QString base = out.absoluteDir().filePath(out.completeBaseName());
   const auto write = [this](const QString& path, const std::string& text) {
@@ -462,8 +491,9 @@ void Exporter::WriteSidecars() {
       error_ = "Saved the video, but could not write " + path;
     }
   };
-  if (sidecar_srt_) write(base + ".srt", physicscut::ToSrt(captions_));
-  if (sidecar_vtt_) write(base + ".vtt", physicscut::ToVtt(captions_));
+  const auto plain = PlainCaptions();
+  if (sidecar_srt_) write(base + ".srt", physicscut::ToSrt(plain));
+  if (sidecar_vtt_) write(base + ".vtt", physicscut::ToVtt(plain));
 }
 
 void Exporter::Fail(const QString& message) {
@@ -475,6 +505,7 @@ void Exporter::Fail(const QString& message) {
 void Exporter::OnRunFinished(int code, QProcess::ExitStatus status) {
   script_ = nullptr;
   subs_ = nullptr;
+  burn_subs_ = nullptr;
   const bool ok = !canceled_ && status == QProcess::NormalExit && code == 0;
   if (ok && overwrite_) {
     replacing_ = true;

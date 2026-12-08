@@ -71,6 +71,9 @@ class CaptionList : public QAbstractListModel {
                          bool record = true);
   // New empty caption at ms; its row, or -1 when there's no room there.
   Q_INVOKABLE int insertAt(qint64 ms, qint64 limit);
+  // Splits row into two touching captions. textPos is a UTF-16 offset (-1
+  // auto).
+  Q_INVOKABLE bool split(int row, qint64 atMs = -1, int textPos = -1);
 
  signals:
   void edited();

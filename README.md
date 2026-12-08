@@ -39,6 +39,14 @@ Speaker detection uses Sortformer with the [transcribe.cpp](https://github.com/h
 
 Run `bash scripts/fetch-transcribe.sh` to download and verify the runtime. In the app, enable "Tell speakers apart" before transcribing. After transcribing, you can rename speakers in the panel and include them in exports with "Speaker names in captions".
 
+### External API (OpenAI-compatible / OpenRouter)
+
+Switch the Captions panel from **Local model** to **Cloud API** to send compressed MP3 audio to any OpenAI-compatible `/audio/transcriptions` endpoint.
+
+1. Pick **OpenRouter**, **OpenAI**, **Groq**, or **Custom** in the Provider menu. physicscut queries the endpoint to populate available speech-to-text models and detects which models support speaker distinction.
+2. Paste your API key into the key field, or set `OPENROUTER_API_KEY` (or `GROQ_API_KEY` / `OPENAI_API_KEY`) in your environment and leave the field blank.
+3. Click **Transcribe**. physicscut encodes the selected audio track to 16 kHz mono MP3 and uploads it. It then shows reported token or cost usage and loads the captions into the editor.
+
 ## Shortcuts
 
 | Key | Action |
@@ -55,6 +63,7 @@ Run `bash scripts/fetch-transcribe.sh` to download and verify the runtime. In th
 | `Ctrl+Z` / `Ctrl+Shift+Z` (`Ctrl+Y`) | Undo / redo |
 | `Z` | Zoom timeline around playhead (`Ctrl+wheel` zooms at cursor, `wheel` scrolls) |
 | `C` | Add caption at playhead |
+| `Shift+C` | Split caption at playhead (`Shift+Enter` while editing) |
 | `M` / `Up` / `Down` | Mute or adjust volume |
 | `-` / `+` | Slower or faster playback |
 | `Ctrl+O` | Open video |

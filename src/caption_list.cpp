@@ -145,6 +145,30 @@ int CaptionList::insertAt(qint64 ms, qint64 limit) {
   return row;
 }
 
+bool CaptionList::split(int row, qint64 atMs, int textPos) {
+  if (row < 0 || row >= count()) return false;
+  int byte_pos = -1;
+  if (textPos > 0) {
+    const QString qtext =
+        QString::fromStdString(items_.at(static_cast<std::size_t>(row)).text);
+    if (textPos < qtext.size()) {
+      byte_pos = static_cast<int>(qtext.left(textPos).toUtf8().size());
+    }
+  }
+  auto next = items_;
+  if (!physicscut::SplitCaption(next, static_cast<std::size_t>(row), atMs,
+                                byte_pos)) {
+    return false;
+  }
+  Record(Snapshot());
+  beginInsertRows({}, row + 1, row + 1);
+  items_ = std::move(next);
+  endInsertRows();
+  emit dataChanged(index(row), index(row), {kEnd, kText});
+  Bump();
+  return true;
+}
+
 void CaptionList::TimesChanged(int row) {
   emit dataChanged(index(row), index(row), {kStart, kEnd});
   Bump();

@@ -59,6 +59,18 @@ Item {
             compare(tr.captions.indexAt(1500), 0);
         }
 
+        function test_splitUndoes() {
+            tr.captions.insertAt(1000, 10000);
+            tr.captions.setText(0, "Hello world again");
+            verify(tr.captions.split(0, 2000, 5));
+            compare(tr.captions.count, 2);
+            compare(tr.captions.textAt(1500), "Hello");
+            compare(tr.captions.textAt(2500), "world again");
+            verify(history.undo());
+            compare(tr.captions.count, 1);
+            compare(tr.captions.textAt(1500), "Hello world again");
+        }
+
         function test_clearForgetsEverything() {
             tl.split(5000);
             tr.captions.insertAt(1000, 10000);

@@ -12,7 +12,11 @@ ComboBox {
     implicitHeight: 32
     font.family: mono ? Theme.mono : Theme.sans
     font.pixelSize: mono ? 11.5 : 12
+    ToolTip.visible: hovered && !popup.visible && currentLabel.truncated
+    ToolTip.delay: 300
+    ToolTip.text: displayText
     contentItem: Text {
+        id: currentLabel
         leftPadding: 10
         rightPadding: 24
         text: box.displayText
@@ -67,7 +71,11 @@ ComboBox {
         width: box.width - 8
         height: 28
         highlighted: box.highlightedIndex === index
+        ToolTip.visible: hovered && itemLabel.truncated
+        ToolTip.delay: 250
+        ToolTip.text: itemLabel.text
         contentItem: Text {
+            id: itemLabel
             text: box.textRole ? item.modelData[box.textRole] : item.modelData
             font: box.font
             color: item.highlighted ? Theme.textBright : Theme.textSoft

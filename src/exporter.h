@@ -85,7 +85,9 @@ class Exporter : public QObject {
 
   bool QueueJobs(const QString& base_output,
                  const std::vector<physicscut::Range>& clips,
-                 CaptionList* captions, bool separate, bool names);
+                 CaptionList* captions, bool separate);
+  bool PrepareSubtitles(physicscut::Subtitles& subs);
+  [[nodiscard]] std::vector<physicscut::Caption> PlainCaptions() const;
   void StartNextJob();
   void FinishOverwrite(int attempts_left);
   void Fail(const QString& message);
@@ -97,6 +99,7 @@ class Exporter : public QObject {
   std::vector<physicscut::Ms> keyframes_;
   std::unique_ptr<QTemporaryFile> script_;
   std::unique_ptr<QTemporaryFile> subs_;
+  std::unique_ptr<QTemporaryFile> burn_subs_;
   std::deque<Job> jobs_;
   QString ffmpeg_;
   QString src_;
@@ -114,6 +117,8 @@ class Exporter : public QObject {
   int scale_height_ = 0;
   int quality_ = 0;
   std::vector<physicscut::Caption> captions_;  // active job's output timeline
+  std::vector<std::string> speaker_names_;
+  bool include_names_ = false;
   bool sidecar_srt_ = false;
   bool sidecar_vtt_ = false;
   QByteArray stderr_tail_;

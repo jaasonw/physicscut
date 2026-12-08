@@ -16,10 +16,38 @@ Rectangle {
     required property int trackCount
     required property real position
     property real duration: 0
+    property bool playing: false
     signal seek(real ms)
 
     readonly property var model: modelBox.currentIndex >= 0 ? transcriber.models[modelBox.currentIndex] ?? null : null
-    readonly property bool whisper: model !== null && model.engine === "Whisper"
+    readonly property bool whisper: !prefs.remote && model !== null && model.engine === "Whisper"
+    readonly property var apiPresets: [
+        { label: "OpenRouter", url: "https://openrouter.ai/api/v1", model: "openai/whisper-large-v3-turbo", env: "OPENROUTER_API_KEY" },
+        { label: "OpenAI", url: "https://api.openai.com/v1", model: "whisper-1", env: "OPENAI_API_KEY" },
+        { label: "Groq", url: "https://api.groq.com/openai/v1", model: "whisper-large-v3-turbo", env: "GROQ_API_KEY" },
+        { label: "Custom", url: "", model: "", env: "OPENAI_API_KEY" }
+    ]
+    readonly property var apiPreset: apiPresets.find(p => p.label === prefs.apiProvider) ?? apiPresets[apiPresets.length - 1]
+    readonly property string apiUrl: (apiPreset.url || prefs.apiUrl).trim()
+    property bool customRemoteModel: false
+    readonly property int remoteModelIndex: transcriber.remoteModels.findIndex(m => m.id === prefs.apiModel.trim())
+    readonly property var remoteModelInfo: remoteModelIndex >= 0 ? transcriber.remoteModels[remoteModelIndex] : null
+    readonly property bool remoteCanDiarize: remoteModelInfo !== null
+        ? remoteModelInfo.canDiarize
+        : prefs.apiModel.toLowerCase().indexOf("diarize") >= 0
+    readonly property bool remoteVerboseJson: remoteModelInfo !== null ? remoteModelInfo.verboseJson : true
+    readonly property string sessionSummary: {
+        const parts = [];
+        if (transcriber.sessionTokens > 0) parts.push(transcriber.sessionTokens + " tok");
+        if (transcriber.sessionCost > 0) parts.push("$" + transcriber.sessionCost.toFixed(transcriber.sessionCost < 0.01 ? 4 : 3));
+        return parts.length > 0 ? "Session: " + parts.join(" · ") : "";
+    }
+    function refreshRemoteModels() {
+        if (prefs.remote && apiUrl !== "") {
+            transcriber.fetchRemoteModels(apiUrl, keyField.text);
+        }
+    }
+    Component.onCompleted: refreshRemoteModels()
     readonly property var languages: [
         ["auto", "Detect language"], ["en", "English"], ["es", "Spanish"], ["fr", "French"],
         ["de", "German"], ["it", "Italian"], ["pt", "Portuguese"], ["nl", "Dutch"],
@@ -34,9 +62,18 @@ Rectangle {
         return m + ":" + String(s).padStart(2, "0") + "." + (t % 10);
     }
     function transcribe() {
+        const track = trackBox.visible ? trackBox.currentIndex - 1 : 0;
+        const lang = langBox.visible ? languages[langBox.currentIndex][0] : "auto";
+        if (prefs.remote) {
+            const url = (apiPreset.url || urlField.text).trim();
+            transcriber.startRemote(source, url, keyField.text, modelField.text,
+                                    track, trackCount, lang, Math.round(duration),
+                                    remoteCanDiarize && speakersBox.checked,
+                                    remoteVerboseJson);
+            return;
+        }
         if (!model) return;
-        transcriber.start(source, model.path, trackBox.visible ? trackBox.currentIndex - 1 : 0,
-                          trackCount, whisper ? languages[langBox.currentIndex][0] : "auto",
+        transcriber.start(source, model.path, track, trackCount, lang,
                           whisper && translate.checked,
                           transcriber.canDiarize && speakersBox.checked);
     }
@@ -54,6 +91,38 @@ Rectangle {
         property string language: "auto"
         property bool translate: false
         property bool diarize: true
+        property bool remote: false
+        property string apiProvider: "OpenRouter"
+        property string apiUrl: ""
+        property string apiModel: "openai/whisper-large-v3-turbo"
+        property string apiKey: ""
+    }
+
+    component FieldLabel: Text {
+        color: Theme.muted
+        font.family: Theme.sans
+        font.pixelSize: 11
+        Layout.alignment: Qt.AlignVCenter
+    }
+
+    component ApiField: TextField {
+        Layout.fillWidth: true
+        implicitHeight: 30
+        enabled: !panel.transcriber.busy
+        font.family: Theme.mono
+        font.pixelSize: 11
+        color: Theme.text
+        placeholderTextColor: Theme.muted
+        selectByMouse: true
+        leftPadding: 8
+        rightPadding: 8
+        Keys.onReturnPressed: focus = false
+        Keys.onEscapePressed: focus = false
+        background: Rectangle {
+            radius: Theme.radius
+            color: Theme.field
+            border.color: parent.activeFocus ? Theme.accent : "transparent"
+        }
     }
 
     FolderDialog {
@@ -92,8 +161,40 @@ Rectangle {
                 }
             }
 
+            // Engine switch: grey segmented control so Transcribe stays the only blue button.
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 30
+                radius: Theme.radius
+                color: Theme.canvas
+                enabled: !panel.transcriber.busy
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    spacing: 2
+                    Repeater {
+                        model: ["Local model", "Cloud API"]
+                        delegate: Btn {
+                            required property int index
+                            required property string modelData
+                            readonly property bool on: prefs.remote === (index === 1)
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            kind: on ? "field" : "ghost"
+                            font.pixelSize: 12
+                            text: modelData
+                            onClicked: {
+                                prefs.remote = index === 1;
+                                if (prefs.remote) panel.refreshRemoteModels();
+                            }
+                        }
+                    }
+                }
+            }
+
             RowLayout {
                 Layout.fillWidth: true
+                visible: !prefs.remote
                 spacing: 6
                 Select {
                     id: modelBox
@@ -126,10 +227,98 @@ Rectangle {
                 }
             }
 
+            GridLayout {
+                Layout.fillWidth: true
+                visible: prefs.remote
+                columns: 2
+                columnSpacing: 10
+                rowSpacing: 6
+                FieldLabel { text: "Provider" }
+                Select {
+                    Layout.fillWidth: true
+                    implicitHeight: 30
+                    enabled: !panel.transcriber.busy
+                    model: panel.apiPresets.map(p => p.label)
+                    currentIndex: panel.apiPresets.indexOf(panel.apiPreset)
+                    onActivated: index => {
+                        const p = panel.apiPresets[index];
+                        prefs.apiProvider = p.label;
+                        panel.customRemoteModel = false;
+                        if (p.model) modelField.text = p.model;
+                        panel.refreshRemoteModels();
+                    }
+                }
+                FieldLabel { text: "URL"; visible: urlField.visible }
+                ApiField {
+                    id: urlField
+                    visible: !panel.apiPreset.url
+                    placeholderText: "https://host/v1"
+                    Component.onCompleted: text = prefs.apiUrl
+                    onTextChanged: prefs.apiUrl = text
+                    onEditingFinished: panel.refreshRemoteModels()
+                }
+                FieldLabel { text: "Model" }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Select {
+                        id: remoteModelBox
+                        Layout.fillWidth: true
+                        implicitHeight: 30
+                        visible: panel.transcriber.remoteModels.length > 0 && !panel.customRemoteModel
+                        enabled: !panel.transcriber.busy
+                        model: panel.transcriber.remoteModels
+                                   .map(m => m.id + (m.canDiarize ? " · speakers" : ""))
+                                   .concat(["Custom…"])
+                        currentIndex: panel.remoteModelIndex >= 0
+                            ? panel.remoteModelIndex
+                            : panel.transcriber.remoteModels.length
+                        onActivated: index => {
+                            if (index >= panel.transcriber.remoteModels.length) {
+                                panel.customRemoteModel = true;
+                                modelField.forceActiveFocus();
+                            } else {
+                                panel.customRemoteModel = false;
+                                modelField.text = panel.transcriber.remoteModels[index].id;
+                            }
+                        }
+                    }
+                    ApiField {
+                        id: modelField
+                        visible: !remoteModelBox.visible
+                        placeholderText: panel.apiPreset.model || "whisper-1"
+                        Component.onCompleted: text = prefs.apiModel
+                        onTextChanged: prefs.apiModel = text
+                    }
+                    Btn {
+                        kind: "field"
+                        mono: true
+                        implicitHeight: 30
+                        implicitWidth: 30
+                        font.pixelSize: 12
+                        text: panel.transcriber.fetchingModels ? "…" : "↻"
+                        enabled: !panel.transcriber.busy && !panel.transcriber.fetchingModels && panel.apiUrl !== ""
+                        onClicked: {
+                            panel.customRemoteModel = false;
+                            panel.refreshRemoteModels();
+                        }
+                    }
+                }
+                FieldLabel { text: "API key" }
+                ApiField {
+                    id: keyField
+                    placeholderText: "or $" + panel.apiPreset.env
+                    echoMode: TextInput.Password
+                    Component.onCompleted: text = prefs.apiKey
+                    onTextChanged: prefs.apiKey = text
+                    onEditingFinished: panel.refreshRemoteModels()
+                }
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
-                visible: trackBox.visible || langBox.visible
+                visible: panel.trackCount > 1 || panel.whisper || prefs.remote
                 Select {
                     id: trackBox
                     Layout.fillWidth: true
@@ -142,7 +331,7 @@ Rectangle {
                 Select {
                     id: langBox
                     Layout.fillWidth: true
-                    visible: panel.whisper
+                    visible: panel.whisper || prefs.remote
                     enabled: !panel.transcriber.busy
                     model: panel.languages.map(l => l[1])
                     currentIndex: Math.max(0, panel.languages.findIndex(l => l[0] === prefs.language))
@@ -162,7 +351,7 @@ Rectangle {
             Toggle {
                 id: speakersBox
                 Layout.fillWidth: true
-                visible: panel.transcriber.canDiarize
+                visible: prefs.remote ? panel.remoteCanDiarize : panel.transcriber.canDiarize
                 enabled: !panel.transcriber.busy
                 text: "Tell speakers apart"
                 checked: prefs.diarize
@@ -206,7 +395,10 @@ Rectangle {
                                 font.pixelSize: 12
                                 selectByMouse: true
                                 clip: true
-                                onEditingFinished: panel.transcriber.captions.renameSpeaker(chip.index + 1, text)
+                                onEditingFinished: {
+                                    panel.transcriber.captions.renameSpeaker(chip.index + 1, text);
+                                    focus = false;
+                                }
                                 Text {
                                     visible: parent.text === ""
                                     text: "Speaker " + (chip.index + 1)
@@ -227,7 +419,9 @@ Rectangle {
                     implicitHeight: 32
                     primary: !panel.transcriber.busy
                     text: panel.transcriber.busy ? "Cancel" : "Transcribe"
-                    enabled: panel.transcriber.busy || (panel.model !== null && panel.source.toString() !== "")
+                    enabled: panel.transcriber.busy || (panel.source.toString() !== ""
+                        && (prefs.remote ? panel.apiUrl !== "" && prefs.apiModel.trim() !== ""
+                                         : panel.model !== null))
                     onClicked: panel.transcriber.busy ? panel.transcriber.cancel() : panel.transcribe()
                 }
                 Btn {
@@ -253,6 +447,15 @@ Rectangle {
                     font.pixelSize: 11
                     text: panel.transcriber.status + (panel.transcriber.busy && panel.transcriber.progress > 0
                           ? "  " + Math.round(panel.transcriber.progress * 100) + "%" : "")
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: prefs.remote && panel.sessionSummary !== ""
+                    elide: Text.ElideRight
+                    color: Theme.faint
+                    font.family: Theme.mono
+                    font.pixelSize: 10
+                    text: panel.sessionSummary
                 }
                 Rectangle {
                     Layout.fillWidth: true
@@ -308,15 +511,40 @@ Rectangle {
 
             // Row whose text box should take focus once its delegate exists.
             property int focusRow: -1
+            property bool editingAny: false
+            property bool userScrolled: false
 
-            // The playing caption, or the last one before the playhead.
+            Timer {
+                id: resumeSync
+                interval: 2500
+                onTriggered: list.userScrolled = false
+            }
+            onMovementStarted: {
+                userScrolled = true;
+                resumeSync.restart();
+            }
+
+            // Active caption at the current playhead.
             readonly property int current: {
                 const caps = panel.transcriber.captions;
                 if (caps.revision < 0) return -1;
-                const i = caps.indexAt(panel.position);
-                return i;
+                return caps.indexAt(panel.position);
             }
-            onCurrentChanged: if (current >= 0 && !activeFocus) positionViewAtIndex(current, ListView.Contain)
+            function syncToCurrent() {
+                if (current < 0 || editingAny || userScrolled) return;
+                positionViewAtIndex(current, panel.playing ? ListView.Center : ListView.Contain);
+            }
+            onCurrentChanged: syncToCurrent()
+            Connections {
+                target: panel
+                function onPlayingChanged() {
+                    if (panel.playing) {
+                        list.userScrolled = false;
+                        resumeSync.stop();
+                        list.syncToCurrent();
+                    }
+                }
+            }
 
             Text {
                 anchors.centerIn: parent
@@ -331,17 +559,28 @@ Rectangle {
                 id: row
                 required property int index
                 required property real start
+                required property real end
                 required property string text
                 required property int speaker
 
                 readonly property bool on: list.current === index
                 readonly property bool named: panel.transcriber.captions.speakers.length > 0
+                readonly property bool canSplit: end - start >= 400
                 property bool editing: false
+                onEditingChanged: list.editingAny = editing
 
                 width: ListView.view.width - 8
                 implicitHeight: body.implicitHeight + 18
                 radius: 2
                 color: on ? Theme.accentRow : hover.hovered ? Theme.rowHover : "transparent"
+
+                Rectangle {
+                    visible: row.on
+                    width: 2
+                    height: parent.height
+                    radius: 1
+                    color: Theme.accent
+                }
 
                 readonly property bool wantsFocus: list.focusRow === index
                 function startEditing() {
@@ -376,7 +615,7 @@ Rectangle {
                     id: body
                     x: 68
                     y: 9
-                    width: row.width - x - 24
+                    width: row.width - x - 44
                     spacing: 2
                     // Who speaks; click to hand the line to the next speaker.
                     Text {
@@ -422,26 +661,76 @@ Rectangle {
                             row.editing = false;
                         }
                         onActiveFocusChanged: if (!activeFocus && row.editing) finish()
-                        Keys.onReturnPressed: finish()
+                        Keys.onReturnPressed: event => {
+                            if (event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier)) {
+                                const raw = text;
+                                const lead = raw.length - raw.replace(/^\s+/, "").length;
+                                const pos = Math.max(0, cursorPosition - lead);
+                                row.editing = false;
+                                if (raw.trim() !== row.text) {
+                                    panel.transcriber.captions.setText(row.index, raw);
+                                }
+                                panel.transcriber.captions.split(row.index, -1, pos);
+                            } else {
+                                finish();
+                            }
+                        }
                         Keys.onEscapePressed: {
                             text = row.text;
                             row.editing = false;
                         }
                     }
                 }
-                Text {
+                Row {
                     anchors.right: parent.right
                     anchors.rightMargin: 8
                     y: 8
-                    text: "×"
+                    spacing: 6
                     opacity: hover.hovered ? 1 : 0
-                    color: Theme.muted
-                    font.pixelSize: 14
-                    MouseArea {
-                        anchors.fill: parent
-                        anchors.margins: -4
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: panel.transcriber.captions.remove(row.index)
+                    Item {
+                        id: splitBtn
+                        visible: row.canSplit
+                        width: 14
+                        height: 16
+                        HoverHandler { id: splitHover }
+                        ToolTip.visible: splitHover.hovered
+                        ToolTip.delay: 300
+                        ToolTip.text: "Split caption (Shift+Enter at cursor while editing)"
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 2
+                            Rectangle {
+                                width: 4
+                                height: 9
+                                radius: 1
+                                color: splitHover.hovered ? Theme.textBright : Theme.muted
+                            }
+                            Rectangle {
+                                width: 4
+                                height: 9
+                                radius: 1
+                                color: splitHover.hovered ? Theme.textBright : Theme.muted
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.margins: -3
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: panel.transcriber.captions.split(row.index, panel.position)
+                        }
+                    }
+                    Text {
+                        id: removeBtn
+                        text: "×"
+                        color: removeHover.hovered ? Theme.textBright : Theme.muted
+                        font.pixelSize: 14
+                        HoverHandler { id: removeHover }
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.margins: -4
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: panel.transcriber.captions.remove(row.index)
+                        }
                     }
                 }
             }

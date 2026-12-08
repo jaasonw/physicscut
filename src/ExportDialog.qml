@@ -74,6 +74,7 @@ Popup {
         if (audioTrack >= audioTracks) audioTrack = -1;
         if (clipCount <= 1) separate = false;
         if (scaleHeight > 0 && heights.indexOf(scaleHeight) < 0) scaleHeight = 0;
+        if (scaleHeight > 0 || (captions.count > 0 && burnBox.checked)) lossless = false;
         output = suggest();
     }
     onFormatChanged: if (!exporter.busy) output = suggest()
@@ -405,6 +406,7 @@ Popup {
                 onClicked: {
                     dlg.saved = "";
                     const splitOut = dlg.clipCount > 1 && dlg.separate;
+                    const hasCaptions = dlg.captions.count > 0;
                     dlg.savedClips = splitOut ? dlg.clipCount : 1;
                     exporter.start(dlg.source, dlg.output, dlg.timeline, dlg.captions, {
                         lossless: dlg.lossless,
@@ -416,11 +418,11 @@ Popup {
                         quality: dlg.quality,
                         separate: splitOut,
                         overwrite: dlg.canOverwrite && dlg.overwrite,
-                        soft: softBox.checked,
-                        burn: burnBox.checked,
-                        srt: srtBox.checked,
-                        vtt: vttBox.checked,
-                        names: namesBox.visible && namesBox.checked
+                        soft: hasCaptions && softBox.checked,
+                        burn: hasCaptions && burnBox.checked,
+                        srt: hasCaptions && srtBox.checked,
+                        vtt: hasCaptions && vttBox.checked,
+                        names: hasCaptions && namesBox.visible && namesBox.checked
                     });
                 }
             }
