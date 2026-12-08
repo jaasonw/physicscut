@@ -20,6 +20,9 @@ set(PHYSICSCUT_QT_DIR "$ENV{PHYSICSCUT_QT_DIR}" CACHE PATH
   "Static Qt with the FFmpeg media backend, used instead of MSYS2 qt6-static")
 if(PHYSICSCUT_QT_DIR)
   list(TRANSFORM CMAKE_PREFIX_PATH REPLACE "^.*/qt6-static$" "${PHYSICSCUT_QT_DIR}")
+  # Qt's FindFFmpeg otherwise looks where the Qt copy was built.
+  set(FFMPEG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffmpeg-lgpl/windows-x86_64-clang64"
+    CACHE PATH "FFmpeg the Qt FFmpeg media backend links")
 endif()
 
 # Prefer static archives (.a) over import libs (.dll.a) when building against

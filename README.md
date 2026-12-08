@@ -89,7 +89,7 @@ The default `release` preset builds a portable `physicscut.exe` with Qt6 linked 
      mingw-w64-clang-x86_64-llama.cpp
    ```
 
-3. Recommended: MSYS2's static Qt plays video through Media Foundation, which cannot preview AV1. Build a copy with the FFmpeg backend (decode-only LGPL FFmpeg, about 15 minutes, needs `mingw-w64-clang-x86_64-nasm` and `mingw-w64-clang-x86_64-dav1d`), then pass it to the first configure:
+3. Recommended: MSYS2's static Qt plays video through Media Foundation, which cannot preview AV1. Build a copy with the FFmpeg backend, using the prebuilt decode-only LGPL FFmpeg in `third_party/ffmpeg-lgpl` (needs `mingw-w64-clang-x86_64-dav1d`), then pass it to the first configure:
 
    ```bash
    bash scripts/build-static-qt-ffmpeg.sh X:/physicscut
