@@ -127,6 +127,7 @@ bool Transcriber::start(const QUrl& source, const QString& modelPath, int track,
                         int trackCount, const QString& language, bool translate,
                         bool diarize) {
   if (busy_) return false;
+  running_target_ = target_;
   error_.clear();
   if (modelPath.isEmpty()) {
     error_ = "Pick a model first.";
@@ -208,6 +209,7 @@ bool Transcriber::startRemote(const QUrl& source, const QString& baseUrl,
                               const QString& language, qint64 durationMs,
                               bool diarize, bool verboseJson) {
   if (busy_) return false;
+  running_target_ = target_;
   error_.clear();
   const QUrl url = physicscut::TranscriptionsUrl(baseUrl);
   if (!url.isValid() || (url.scheme() != "http" && url.scheme() != "https")) {
@@ -389,7 +391,7 @@ void Transcriber::Finish(std::optional<std::vector<physicscut::Caption>> result,
           status_ = QString("%1 captions").arg(result->size());
           if (speakers > 0) status_ += QString(", %1 speakers").arg(speakers);
           if (!usage_note.isEmpty()) status_ += " · " + usage_note;
-          captions_.Reset(std::move(*result), speakers);
+          captions_.Reset(std::move(*result), speakers, running_target_);
         }
         emit stateChanged();
       },

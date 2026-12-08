@@ -66,6 +66,7 @@ qt_add_qml_module(physicscut_ui
     src/stt.h src/stt.cpp src/diarizer.h src/diarizer.cpp
     src/remote_stt.h src/remote_stt.cpp
     src/waveform.h src/waveform.cpp src/history.h src/history.cpp
+    src/thumbs.h src/thumbs.cpp
   RESOURCES assets/fonts/Geist.ttf assets/fonts/GeistMono.ttf)
 # transcribe.cpp is loaded at runtime; only its header is needed here.
 target_include_directories(physicscut_ui PRIVATE third_party/transcribe/include)

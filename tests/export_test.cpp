@@ -212,11 +212,11 @@ class ExportTest : public QObject {
     Exporter e;
     e.probe(source_);
     QTRY_VERIFY_WITH_TIMEOUT(e.keyframesReady(), 30'000);
-    QVERIFY(e.keyframes().size() >= 10);
-    QCOMPARE(e.stepKeyframe(0, 1), 1'000);
-    QCOMPARE(e.stepKeyframe(1'000, 1), 2'000);
-    QCOMPARE(e.stepKeyframe(2'000, -1), 1'000);
-    QCOMPARE(e.stepKeyframe(1'000, -1), 0);
+    QVERIFY(e.keyframes().value(source_.toString()).toList().size() >= 10);
+    QCOMPARE(e.stepKeyframe(source_, 0, 1), 1'000);
+    QCOMPARE(e.stepKeyframe(source_, 1'000, 1), 2'000);
+    QCOMPARE(e.stepKeyframe(source_, 2'000, -1), 1'000);
+    QCOMPARE(e.stepKeyframe(source_, 1'000, -1), 0);
   }
 
   void separateClipsWritesOneFilePerClip() {
@@ -263,6 +263,36 @@ class ExportTest : public QObject {
     QCOMPARE(re.height, 320);
   }
 
+  // A silent 4 s video of another shape, played first, then [0, 3s) of the
+  // sample: letterboxed, with silence where it has no sound.
+  void joinsVideos() {
+    const QString other = dir_.filePath("other.mp4");
+    QProcess ff;
+    ff.start("ffmpeg", {"-v", "error", "-f", "lavfi", "-i",
+                        "testsrc2=size=160x160:rate=30", "-t", "4", "-c:v",
+                        "libx264", other});
+    QVERIFY(ff.waitForFinished(60'000));
+    QCOMPARE(ff.exitCode(), 0);
+    timeline_.open(source_, 10'000, 2);
+    QVERIFY(timeline_.split(3'000));
+    QVERIFY(timeline_.remove(1));
+    QCOMPARE(timeline_.addSource(QUrl::fromLocalFile(other), 4'000, 0, 0), 1);
+    QVERIFY(timeline_.move(1, 0));
+    Exporter e;
+    e.probe(source_);
+    e.probe(QUrl::fromLocalFile(other));
+    QTRY_VERIFY_WITH_TIMEOUT(e.keyframesReady(), 30'000);
+    QVERIFY(!e.canJoinLossless(&timeline_));
+    QVERIFY(Run(e, "joined.mp4", {{"lossless", false}}));
+    const Probe p = ProbeFile(dir_.filePath("joined.mp4"));
+    QCOMPARE(p.streams, 3);
+    QCOMPARE(p.width, 160);
+    QCOMPARE(p.height, 160);
+    QVERIFY2(qAbs(p.seconds - 7.0) < 0.2,
+             qPrintable(QString::number(p.seconds)));
+    QVERIFY(!Run(e, "joined_ll.mp4", {{"lossless", true}}));
+  }
+
   void scaleQualityAndOverwriteOriginal() {
     Cut();
     Exporter e;
@@ -302,8 +332,7 @@ class ExportTest : public QObject {
 
   // Keep [0, 3s) and [5.5s, 8s).
   void Cut() {
-    timeline_.setDuration(0);
-    timeline_.setDuration(10'000);
+    timeline_.open(source_, 10'000, 2);
     QVERIFY(timeline_.split(3'000));
     QVERIFY(timeline_.split(5'500));
     QVERIFY(timeline_.trim(2, false, 8'000, true));
@@ -317,7 +346,9 @@ class ExportTest : public QObject {
                  &captions_, options)) {
       return false;
     }
-    return done.wait(60'000) && done.first().first().toBool();
+    const bool ok = done.wait(60'000) && done.first().first().toBool();
+    if (!ok) qWarning().noquote() << name << e.error();
+    return ok;
   }
 };
 

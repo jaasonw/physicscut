@@ -2,7 +2,8 @@
 
 Desktop video cutter with local and cloud speech-to-text captions.
 
-- Cut, split, and trim clips on a waveform timeline with full undo/redo.
+- Cut, split, and trim clips on a timeline with video thumbnails and the waveform of the picked audio track, with full undo/redo.
+- Join several videos: add them, hold a clip and drag it to reorder, and export one file.
 - Export with lossless stream copy or re-encoding (x264, NVENC, VideoToolbox) as MP4 or MKV, with resolution, quality, rotation, audio, and separate-clip options.
 - Transcribe locally on your GPU (Whisper, Parakeet, Qwen3-ASR) or via OpenAI-compatible cloud APIs (OpenRouter, OpenAI, Groq, custom) with speaker detection. Edit and split captions, then export burned in (styled ASS), as a subtitle track, or as `.srt`/`.vtt`.
 
@@ -58,13 +59,15 @@ Local speaker detection uses Sortformer via [transcribe.cpp](https://github.com/
 | `X` / `Delete` / `Backspace` | Remove clip or restore a cut |
 | `Ctrl+Space` (`I`) | Trim clip start to playhead (`Alt+Space` on macOS) |
 | `Ctrl+Shift+Space` (`O`) | Trim clip end to playhead (`Alt+Shift+Space` on macOS) |
+| `Alt+[` / `Alt+]` | Move clip earlier or later (or hold a clip and drag it) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` (`Ctrl+Y`) | Undo / redo |
 | `Z` | Zoom timeline around playhead (`Ctrl+wheel` zooms at cursor, `wheel` scrolls) |
 | `C` | Add caption at playhead |
 | `Shift+C` | Split caption at playhead (`Shift+Enter` while editing) |
 | `M` / `Up` / `Down` | Mute or adjust volume |
 | `-` / `+` | Slower or faster playback |
-| `Ctrl+O` | Open video |
+| `Ctrl+O` | Open video (pick several to join them) |
+| `Ctrl+Shift+O` | Add video after the clip under the playhead (or drop files on the timeline) |
 | `Ctrl+S` | Export |
 | `Q` | Quit |
 | `?` | Show shortcut reference |

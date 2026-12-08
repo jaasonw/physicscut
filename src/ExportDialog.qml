@@ -21,7 +21,8 @@ Popup {
     signal overwritten(url file)
 
     readonly property alias keyframes: exporter.keyframes
-    function stepKeyframe(ms, direction) { return exporter.stepKeyframe(ms, direction); }
+    function stepKeyframe(url, ms, direction) { return exporter.stepKeyframe(url, ms, direction); }
+    function probe(url) { exporter.probe(url); }
 
     property bool lossless: true
     property bool separate: false
@@ -36,16 +37,20 @@ Popup {
     property int savedClips: 0
 
     readonly property var heights: [1080, 720].filter(h => sourceHeight === 0 || h < sourceHeight)
+    // Clips that touch in the same video export as one.
     readonly property int clipCount: {
         const cs = timeline.clips;
-        let n = 0, prevEnd = -1;
-        for (const c of cs) {
-            if (c.start !== prevEnd) n++;
-            prevEnd = c.end;
+        let n = 0;
+        for (let i = 0; i < cs.length; i++) {
+            if (i === 0 || cs[i].source !== cs[i - 1].source || cs[i].in !== cs[i - 1].out) n++;
         }
         return n;
     }
-    readonly property bool canOverwrite: !(clipCount > 1 && separate)
+    readonly property bool severalVideos: timeline.clips.some(c => c.source !== timeline.clips[0].source)
+    readonly property bool canJoin: exporter.keyframesReady && timeline.clips.length > 0
+                                    && exporter.canJoinLossless(timeline)
+    onCanJoinChanged: if (!canJoin) lossless = false
+    readonly property bool canOverwrite: !(clipCount > 1 && separate) && !severalVideos
 
     modal: true
     anchors.centerIn: Overlay.overlay
@@ -73,6 +78,7 @@ Popup {
         rotation = 0;
         overwrite = false;
         if (audioTrack >= audioTracks) audioTrack = -1;
+        if (!canJoin) lossless = false;
         if (clipCount <= 1) separate = false;
         if (scaleHeight > 0 && heights.indexOf(scaleHeight) < 0) scaleHeight = 0;
         if (scaleHeight > 0 || (captions.count > 0 && burnBox.checked)) lossless = false;
@@ -143,6 +149,7 @@ Popup {
                 Btn {
                     text: "On"
                     primary: dlg.lossless
+                    enabled: dlg.canJoin
                     onClicked: {
                         dlg.lossless = true;
                         dlg.scaleHeight = 0;

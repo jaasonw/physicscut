@@ -2,21 +2,23 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Physicscut
 
-// Ruler, waveform row and caption lane over the source duration.
-// Waveform row: click or drag to scrub, drag a blue clip edge to trim,
-// double-click to split or restore; cut parts are shaded. Caption lane:
+// Ruler, filmstrip row and caption lane over the track (see Edit): each video
+// laid out whole, its clips framed over their own footage and the cut parts
+// dimmed between them. Filmstrip row: click or drag to scrub, drag a blue clip
+// edge to trim, double-click to split or restore, hold a clip then drag it to
+// reorder; the waveform of audioTrack sits over the frames. Caption lane:
 // click to jump, drag edges or body to retime, double-click to add.
 // Ctrl+wheel zooms around the cursor, wheel scrolls, toggleZoom() flips
-// between the whole file and the last zoom.
+// between the whole track and the last zoom.
 Item {
     id: bar
 
     required property Timeline timeline
     required property real position
-    property url source
-    property int audioTrack: 0
+    property int audioTrack: 0  // -1 mixes all tracks
     property CaptionList captions: null
-    property var keyframes: []
+    // Keyframe times by video url string.
+    property var keyframes: ({})
     signal seek(real ms)
 
     readonly property real duration: Math.max(1, timeline.duration)
@@ -32,11 +34,35 @@ Item {
     readonly property real handleW: 8
     property int hovered: -1
 
+    // Counts feed the Repeaters, so a drag that rewrites the lists doesn't
+    // rebuild every delegate (and reload every frame).
+    readonly property var clips: timeline.clips
+    readonly property var runs: timeline.runs
+    readonly property int clipCount: clips.length
+    readonly property int runCount: runs.length
+    readonly property bool severalRuns: runCount > 1
+    // Dimmed footage: every part of a run outside its clips.
+    readonly property var cuts: {
+        const out = [];
+        for (const r of runs) {
+            let from = r.origin;
+            // runs and clips update one after the other; skip the stale pair.
+            for (let i = r.first; i <= r.last && i < clips.length; i++) {
+                if (clips[i].start > from) out.push({ start: from, end: clips[i].start });
+                from = clips[i].end;
+            }
+            if (r.end > from) out.push({ start: from, end: r.end });
+        }
+        return out;
+    }
+    readonly property int cutCount: cuts.length
+
     implicitHeight: rulerH + waveH + (laneH > 0 ? laneH + 6 : 0)
 
     function xOf(ms) { return (ms - viewStart) / viewMs * width; }
     function msAt(x) { return Math.round(Math.min(Math.max(0, viewStart + x / width * viewMs), timeline.duration)); }
     function clampStart(ms) { return Math.min(Math.max(0, ms), duration - viewMs); }
+    function source(i) { return timeline.sources[i] ?? { url: "", duration: 0, audioTracks: -1 }; }
     // Keeps the time under x in place.
     function zoomAt(z, x) {
         const at = viewStart + x / width * viewMs;
@@ -54,8 +80,8 @@ Item {
         }
     }
     onDurationChanged: {
-        zoom = 1;
-        viewStart = 0;
+        zoom = Math.min(zoom, maxZoom);
+        viewStart = clampStart(viewStart);
     }
     // Page along when the playhead leaves the view.
     onPositionChanged: {
@@ -71,6 +97,10 @@ Item {
         const cs = t % 100, s = Math.floor(t / 100) % 60, m = Math.floor(t / 6000);
         return m + ":" + String(s).padStart(2, "0") + "." + String(cs).padStart(2, "0");
     }
+    function fileName(u) {
+        const s = decodeURIComponent(u.toString());
+        return s.slice(s.lastIndexOf("/") + 1);
+    }
 
     // Major tick spacing: the first step leaving ~90 px between labels.
     readonly property real majorMs: {
@@ -80,11 +110,20 @@ Item {
         }
         return 3600000;
     }
+    // Source ms per filmstrip frame: frames about 16:9, on a fixed ladder so
+    // they stay cached across edits and zooms.
+    readonly property real frameStep: {
+        const wanted = waveH * 16 / 9 / Math.max(width, 1) * viewMs;
+        const steps = [100, 200, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000];
+        for (const s of steps) {
+            if (s >= wanted) return s;
+        }
+        return 1800000;
+    }
 
     // {i, start} for the clip edge under x, or null. At a seam the left half
     // grabs the left clip's end.
     function handleAt(x) {
-        const clips = timeline.clips;
         for (let i = 0; i < clips.length; i++) {
             const x0 = xOf(clips[i].start), x1 = xOf(clips[i].end);
             if (x >= x0 - 2 && x <= x0 + handleW) return { i: i, start: true };
@@ -93,14 +132,24 @@ Item {
         return null;
     }
 
-    // Seam where two clips touch, within a few px of x.
+    // Seam where two clips of one video touch, within a few px of x.
     function seamAt(x) {
-        const clips = timeline.clips;
         for (let i = 1; i < clips.length; i++) {
-            if (clips[i].start === clips[i - 1].end && Math.abs(xOf(clips[i].start) - x) <= 6)
+            if (clips[i].start === clips[i - 1].end && clips[i].source === clips[i - 1].source
+                    && Math.abs(xOf(clips[i].start) - x) <= 6)
                 return clips[i].start;
         }
         return -1;
+    }
+
+    // Where clip `from` lands when dropped at track time t: its index once
+    // moved, and the x of the gap it goes into.
+    function dropAt(from, t) {
+        const others = clips.filter((_, i) => i !== from);
+        let to = 0;
+        while (to < others.length && (others[to].start + others[to].end) / 2 < t) to++;
+        const x = to < others.length ? xOf(others[to].start) : xOf(others[others.length - 1].end);
+        return { to: to, x: x };
     }
 
     // Ruler.
@@ -143,7 +192,7 @@ Item {
         }
     }
 
-    // Waveform row.
+    // Filmstrip row.
     Rectangle {
         id: track
         y: bar.rulerH
@@ -154,134 +203,191 @@ Item {
         color: Theme.waveBg
         clip: true
 
-        // Caption spans, tinted by speaker.
+        // Each video run: its frames, a shade, its caption spans, waveform
+        // and keyframe ticks, all placed by source time from the run's origin.
         Repeater {
-            model: bar.captions
-            delegate: Rectangle {
-                id: region
-                required property real start
-                required property real end
-                required property int speaker
-                readonly property bool on: bar.position >= start && bar.position < end
-                readonly property int tone: speaker > 0 ? speaker : 1
-                x: bar.xOf(start)
-                width: Math.max(1, bar.xOf(end) - x)
+            model: bar.runCount
+            delegate: Item {
+                id: runItem
+                required property int index
+                // Briefly past the end while the count changes.
+                readonly property var run: bar.runs[index] ?? { source: 0, origin: 0, end: 0 }
+                readonly property var info: bar.source(run.source)
+                readonly property int thumbKey: Thumbs.key(info.url)
+                x: bar.xOf(run.origin)
+                width: Math.max(0, bar.xOf(run.end) - x)
                 height: track.height
-                color: speaker > 0 ? Theme.speaker(on ? Theme.speakerRegionOn : Theme.speakerRegion, tone)
-                                   : on ? "#14FFFFFF" : "#08FFFFFF"
-                Rectangle {
-                    width: 1
-                    height: parent.height
-                    color: region.speaker > 0 ? Theme.speaker(region.on ? Theme.speakerEdgeOn : Theme.speakerEdge, region.tone) : "#22FFFFFF"
+                clip: true
+
+                Item {
+                    id: film
+                    anchors.fill: parent
+                    readonly property real length: runItem.run.end - runItem.run.origin
+                    readonly property int first: Math.max(0, Math.floor((bar.viewStart - runItem.run.origin) / bar.frameStep))
+                    readonly property int last: Math.min(Math.ceil(length / bar.frameStep),
+                                                         Math.ceil((bar.viewStart + bar.viewMs - runItem.run.origin) / bar.frameStep))
+                    readonly property int count: runItem.thumbKey >= 0 ? Math.max(0, last - first) : 0
+                    Repeater {
+                        model: film.count
+                        delegate: Image {
+                            required property int index
+                            readonly property real time: (film.first + index) * bar.frameStep
+                            x: Math.round(bar.xOf(runItem.run.origin + time) - runItem.x)
+                            width: Math.ceil(bar.frameStep / bar.viewMs * bar.width) + 1
+                            height: film.height
+                            // One decode size for every layout, so frames are cached once.
+                            sourceSize.height: 144
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            source: "image://thumbs/" + runItem.thumbKey + "/" + Math.round(time)
+                        }
+                    }
                 }
+                // Keeps light footage readable behind the waveform.
                 Rectangle {
-                    x: parent.width - 1
-                    width: 1
+                    anchors.fill: parent
+                    visible: film.count > 0
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: "#66000000" }
+                        GradientStop { position: 0.45; color: "#33000000" }
+                        GradientStop { position: 1.0; color: "#B3000000" }
+                    }
+                }
+
+                // Caption spans, tinted by speaker.
+                Repeater {
+                    model: bar.captions
+                    delegate: Rectangle {
+                        id: region
+                        required property real start
+                        required property real end
+                        required property int speaker
+                        required property int source
+                        readonly property bool on: bar.position >= runItem.run.origin + start && bar.position < runItem.run.origin + end
+                        readonly property int tone: speaker > 0 ? speaker : 1
+                        readonly property color edge: speaker > 0 ? Theme.speaker(on ? Theme.speakerEdgeOn : Theme.speakerEdge, tone) : "#22FFFFFF"
+                        visible: source === runItem.run.source
+                        x: bar.xOf(runItem.run.origin + start) - runItem.x
+                        width: Math.max(1, bar.xOf(runItem.run.origin + end) - bar.xOf(runItem.run.origin + start))
+                        height: track.height
+                        color: speaker > 0 ? Theme.speaker(on ? Theme.speakerRegionOn : Theme.speakerRegion, tone)
+                                           : on ? "#14FFFFFF" : "#08FFFFFF"
+                        Rectangle { width: 1; height: parent.height; color: region.edge }
+                        Rectangle { x: parent.width - 1; width: 1; height: parent.height; color: region.edge }
+                    }
+                }
+
+                Waveform {
+                    // Spans the whole bar so its view maps 1:1 onto bar.xOf.
+                    x: -runItem.x
+                    width: bar.width
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 2
+                    height: film.count > 0 ? Math.round(track.height * 0.55) : track.height - 4
+                    source: runItem.info.url
+                    track: bar.audioTrack
+                    trackCount: runItem.info.audioTracks < 0 ? 1 : runItem.info.audioTracks
+                    duration: bar.viewMs
+                    viewStart: bar.viewStart - runItem.run.origin
+                    playhead: bar.position - runItem.run.origin
+                    color: film.count > 0 ? Theme.filmWave : Theme.wave
+                    playedColor: Theme.played
+                }
+
+                // Keyframe ticks along the bottom edge.
+                Canvas {
+                    anchors.fill: parent
+                    readonly property var keys: bar.keyframes[runItem.info.url.toString()] ?? []
+                    readonly property real originX: bar.xOf(runItem.run.origin) - runItem.x
+                    readonly property real pxPerMs: bar.width / bar.viewMs
+                    visible: keys.length > 0
+                    onKeysChanged: requestPaint()
+                    onOriginXChanged: requestPaint()
+                    onPxPerMsChanged: requestPaint()
+                    onWidthChanged: requestPaint()
+                    onPaint: {
+                        const g = getContext("2d");
+                        g.clearRect(0, 0, width, height);
+                        g.fillStyle = "rgba(255, 255, 255, 0.35)";
+                        let lastX = -10;
+                        for (const ms of keys) {
+                            const x = Math.round(originX + ms * pxPerMs);
+                            if (x < 0) continue;
+                            if (x > width) break;
+                            if (x - lastX < 4) continue;
+                            lastX = x;
+                            g.fillRect(x, height - 5, 1, 5);
+                        }
+                    }
+                }
+
+                // Which video, once there is more than one.
+                Rectangle {
+                    visible: bar.severalRuns && runItem.width > 60
+                    x: 4
+                    y: 4
+                    width: Math.min(nameLabel.implicitWidth + 10, runItem.width - 8)
+                    height: nameLabel.implicitHeight + 4
+                    radius: 2
+                    color: "#B3141414"
+                    clip: true
+                    Text {
+                        id: nameLabel
+                        x: 5
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: bar.fileName(runItem.info.url) || ("Video " + (runItem.run.source + 1))
+                        color: Theme.textSoft
+                        font.family: Theme.mono
+                        font.pixelSize: 10
+                    }
+                }
+                // Where one video's footage ends and the next begins.
+                Rectangle {
+                    visible: runItem.index > 0
+                    width: 2
                     height: parent.height
-                    color: region.speaker > 0 ? Theme.speaker(region.on ? Theme.speakerEdgeOn : Theme.speakerEdge, region.tone) : "#22FFFFFF"
+                    color: Theme.timelineBg
                 }
             }
         }
 
-        Rectangle {
-            y: track.height / 2
-            width: track.width
-            height: 1
-            color: Theme.waveMid
-        }
-
-        Waveform {
-            anchors.fill: parent
-            anchors.topMargin: 2
-            anchors.bottomMargin: 2
-            source: bar.source
-            track: bar.audioTrack
-            duration: bar.viewMs
-            viewStart: bar.viewStart
-            playhead: bar.position
-            color: Theme.wave
-            playedColor: Theme.played
-        }
-
-        // Keyframe tick markers along the bottom edge of the waveform track.
-        Canvas {
-            id: keyframeTicks
-            anchors.fill: parent
-            visible: bar.keyframes && bar.keyframes.length > 0
-            readonly property var keys: bar.keyframes
-            readonly property real vStart: bar.viewStart
-            readonly property real vMs: bar.viewMs
-            onKeysChanged: requestPaint()
-            onVStartChanged: requestPaint()
-            onVMsChanged: requestPaint()
-            onWidthChanged: requestPaint()
-            onPaint: {
-                const g = getContext("2d");
-                g.clearRect(0, 0, width, height);
-                if (!keys || keys.length === 0 || width <= 0 || vMs <= 0) return;
-                g.fillStyle = "rgba(255, 255, 255, 0.35)";
-                let lastX = -10;
-                for (let i = 0; i < keys.length; i++) {
-                    const ms = keys[i];
-                    if (ms < vStart) continue;
-                    if (ms > vStart + vMs) break;
-                    const x = Math.round((ms - vStart) / vMs * width);
-                    if (x - lastX < 4) continue;
-                    lastX = x;
-                    g.fillRect(x, height - 5, 1, 5);
-                }
-            }
-        }
-
-        // Cut-out parts: shade everything between kept clips.
+        // Cut-out footage, dimmed.
         Repeater {
-            model: {
-                const clips = bar.timeline.clips;
-                const gaps = [];
-                let from = 0;
-                for (const c of clips) {
-                    if (c.start > from) gaps.push({ start: from, end: c.start });
-                    from = c.end;
-                }
-                if (from < bar.timeline.duration) gaps.push({ start: from, end: bar.timeline.duration });
-                return gaps;
-            }
+            model: bar.cutCount
             delegate: Rectangle {
-                required property var modelData
-                x: bar.xOf(modelData.start)
-                width: Math.max(1, bar.xOf(modelData.end) - x)
+                required property int index
+                readonly property var cut: bar.cuts[index] ?? { start: 0, end: 0 }
+                x: bar.xOf(cut.start)
+                width: Math.max(1, bar.xOf(cut.end) - x)
                 height: track.height
                 color: Theme.cutShade
             }
         }
 
-        // Clip edges: the trim handles.
+        // Clip frames: the trim handles.
         Repeater {
-            model: bar.timeline.clips
+            model: bar.clipCount
             delegate: Item {
                 id: clipItem
-                required property var modelData
                 required property int index
-                x: bar.xOf(modelData.start)
-                width: Math.max(1, bar.xOf(modelData.end) - x)
+                readonly property var span: bar.clips[index] ?? { start: 0, end: 0 }
+                readonly property bool lifted: area.moving === index
+                x: bar.xOf(span.start)
+                width: Math.max(1, bar.xOf(span.end) - x)
                 height: track.height
-                readonly property bool whole: modelData.start === 0 && modelData.end === bar.timeline.duration
+                opacity: lifted ? 0.35 : 1
+                readonly property bool whole: bar.clipCount === 1 && span.start === 0 && span.end === bar.timeline.duration
 
                 Rectangle {
                     visible: !clipItem.whole
-                    width: 2
-                    height: parent.height
-                    color: Theme.accent
+                    anchors.fill: parent
+                    color: "transparent"
+                    border.color: Theme.accent
+                    border.width: 2
+                    radius: 2
                 }
                 Rectangle {
-                    visible: !clipItem.whole
-                    x: parent.width - width
-                    width: 2
-                    height: parent.height
-                    color: Theme.accent
-                }
-                Rectangle {
-                    visible: bar.hovered === clipItem.index && clipItem.width > 48
+                    visible: bar.hovered === clipItem.index && clipItem.width > 48 && bar.clipCount > 1 && area.moving < 0
                     x: parent.width - width - bar.handleW - 4
                     y: 4
                     z: 3
@@ -303,6 +409,28 @@ Item {
                     }
                 }
             }
+        }
+
+        // A clip being moved: a ghost under the pointer and the gap it drops into.
+        Rectangle {
+            visible: area.moving >= 0
+            x: area.mouseX - area.grabX
+            width: area.moving >= 0 ? bar.xOf(bar.clips[area.moving].end) - bar.xOf(bar.clips[area.moving].start) : 0
+            height: track.height
+            z: 4
+            color: Theme.accentRow
+            border.color: Theme.accent
+            border.width: 2
+            radius: 2
+        }
+        Rectangle {
+            visible: area.moving >= 0
+            x: area.drop.x - 2
+            z: 4
+            width: 4
+            height: track.height
+            radius: 2
+            color: Theme.textBright
         }
     }
 
@@ -329,124 +457,142 @@ Item {
             anchors.fill: parent
             onDoubleClicked: mouse => {
                 const at = bar.msAt(mouse.x);
-                if (bar.captions.insertAt(at, bar.timeline.duration) >= 0) bar.seek(at);
+                const here = bar.timeline.locate(at);
+                if (here && bar.captions.insertAt(here.ms, bar.source(here.source).duration, here.source) >= 0)
+                    bar.seek(at);
             }
         }
 
         Repeater {
-            model: bar.captions
-            delegate: Rectangle {
-                id: block
+            model: bar.runCount
+            delegate: Item {
+                id: laneRun
                 required property int index
-                required property real start
-                required property real end
-                required property string text
-                required property int speaker
-
-                readonly property bool on: bar.position >= start && bar.position < end
-                readonly property color ink: speaker > 0 ? Theme.speaker(Theme.speakerInk, speaker) : Theme.textDim
-                x: bar.xOf(start)
-                width: Math.max(2, bar.xOf(end) - x - 2)
+                readonly property var run: bar.runs[index] ?? { source: 0, origin: 0, end: 0 }
+                x: bar.xOf(run.origin)
+                width: Math.max(0, bar.xOf(run.end) - x)
                 height: lane.height
-                radius: 2
-                opacity: bar.timeline.clipAt(start) >= 0 || bar.timeline.clipAt(end - 1) >= 0 ? 1 : 0.35
-                color: on ? ink : speaker > 0 ? Theme.speaker(Theme.speakerBg, speaker) : Theme.field
-                border.color: on || drag.pressed ? Theme.textBright : "transparent"
-                border.width: 1
                 clip: true
 
-                Text {
-                    anchors.fill: parent
-                    anchors.leftMargin: 6
-                    anchors.rightMargin: 4
-                    visible: block.width > 18
-                    text: block.text === "" ? "…" : block.text
-                    elide: Text.ElideRight
-                    verticalAlignment: Text.AlignVCenter
-                    color: block.on ? "#1A1A1A" : block.ink
-                    font.family: Theme.sans
-                    font.pixelSize: 11
-                }
-                MouseArea {
-                    id: drag
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    // Right-click deletes; works on blocks too thin for the x.
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    // 0 moves the block, 1 drags its start, 2 its end.
-                    property int mode: 0
-                    property real pressX: 0
-                    property real fromStart: 0
-                    property real fromEnd: 0
-                    property bool moved: false
-                    // Until the drag first changes something, so it records once.
-                    property bool first: true
+                Repeater {
+                    model: bar.captions
+                    delegate: Rectangle {
+                        id: block
+                        required property int index
+                        required property real start
+                        required property real end
+                        required property string text
+                        required property int speaker
+                        required property int source
 
-                    // Tiny blocks only grow from the end, so they stay grabbable.
-                    function edgeAt(x) {
-                        if (block.width < 16) return 2;
-                        return x <= 6 ? 1 : x >= block.width - 6 ? 2 : 0;
-                    }
-                    cursorShape: pressed && mode === 0 ? Qt.ClosedHandCursor
-                                 : edgeAt(mouseX) !== 0 ? Qt.SizeHorCursor : Qt.OpenHandCursor
+                        readonly property real origin: laneRun.run.origin
+                        readonly property bool on: bar.position >= origin + start && bar.position < origin + end
+                        readonly property color ink: speaker > 0 ? Theme.speaker(Theme.speakerInk, speaker) : Theme.textDim
+                        visible: source === laneRun.run.source
+                        x: bar.xOf(origin + start) - laneRun.x
+                        width: Math.max(2, bar.xOf(origin + end) - bar.xOf(origin + start) - 2)
+                        height: lane.height
+                        radius: 2
+                        opacity: bar.timeline.clipAt(origin + start) >= 0 || bar.timeline.clipAt(origin + end - 1) >= 0 ? 1 : 0.35
+                        color: on ? ink : speaker > 0 ? Theme.speaker(Theme.speakerBg, speaker) : Theme.field
+                        border.color: on || drag.pressed ? Theme.textBright : "transparent"
+                        border.width: 1
+                        clip: true
 
-                    onPressed: mouse => {
-                        if (mouse.button === Qt.RightButton) {
-                            bar.captions.remove(block.index);
-                            return;
+                        Text {
+                            anchors.fill: parent
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 4
+                            visible: block.width > 18
+                            text: block.text === "" ? "…" : block.text
+                            elide: Text.ElideRight
+                            verticalAlignment: Text.AlignVCenter
+                            color: block.on ? "#1A1A1A" : block.ink
+                            font.family: Theme.sans
+                            font.pixelSize: 11
                         }
-                        mode = edgeAt(mouse.x);
-                        pressX = mapToItem(lane, mouse.x, 0).x;
-                        fromStart = block.start;
-                        fromEnd = block.end;
-                        moved = false;
-                        first = true;
-                    }
-                    onPositionChanged: mouse => {
-                        if (!(pressedButtons & Qt.LeftButton)) return;
-                        // Lane coordinates: the block itself moves under the cursor.
-                        const dx = mapToItem(lane, mouse.x, 0).x - pressX;
-                        if (!moved && Math.abs(dx) < 3) return;
-                        moved = true;
-                        const dms = Math.round(dx / lane.width * bar.viewMs);
-                        const limit = bar.timeline.duration;
-                        let did = false;
-                        if (mode === 0) did = bar.captions.shift(block.index, fromStart + dms, limit, first);
-                        else if (mode === 1) did = bar.captions.retime(block.index, fromStart + dms, block.end, limit, first);
-                        else did = bar.captions.retime(block.index, block.start, fromEnd + dms, limit, first);
-                        if (did) first = false;
-                        bar.seek(mode === 2 ? block.end - 1 : block.start);
-                    }
-                    onClicked: mouse => { if (mouse.button === Qt.LeftButton && !moved) bar.seek(block.start); }
-                }
-                // Delete button, clear of the 6 px resize edge.
-                Rectangle {
-                    visible: (drag.containsMouse || removeCaption.containsMouse) && !drag.pressed && block.width > 40
-                    x: block.width - width - 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 16
-                    height: 16
-                    radius: 2
-                    color: removeCaption.containsMouse ? Theme.closeHover : "#B3141414"
-                    Text {
-                        anchors.centerIn: parent
-                        text: "×"
-                        color: Theme.textBright
-                        font.pixelSize: 12
-                    }
-                    MouseArea {
-                        id: removeCaption
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: bar.captions.remove(block.index)
+                        MouseArea {
+                            id: drag
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            // Right-click deletes; works on blocks too thin for the x.
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            // 0 moves the block, 1 drags its start, 2 its end.
+                            property int mode: 0
+                            property real pressX: 0
+                            property real fromStart: 0
+                            property real fromEnd: 0
+                            property bool moved: false
+                            // Until the drag first changes something, so it records once.
+                            property bool first: true
+
+                            // Tiny blocks only grow from the end, so they stay grabbable.
+                            function edgeAt(x) {
+                                if (block.width < 16) return 2;
+                                return x <= 6 ? 1 : x >= block.width - 6 ? 2 : 0;
+                            }
+                            cursorShape: pressed && mode === 0 ? Qt.ClosedHandCursor
+                                         : edgeAt(mouseX) !== 0 ? Qt.SizeHorCursor : Qt.OpenHandCursor
+
+                            onPressed: mouse => {
+                                if (mouse.button === Qt.RightButton) {
+                                    bar.captions.remove(block.index);
+                                    return;
+                                }
+                                mode = edgeAt(mouse.x);
+                                pressX = mapToItem(lane, mouse.x, 0).x;
+                                fromStart = block.start;
+                                fromEnd = block.end;
+                                moved = false;
+                                first = true;
+                            }
+                            onPositionChanged: mouse => {
+                                if (!(pressedButtons & Qt.LeftButton)) return;
+                                // Lane coordinates: the block itself moves under the cursor.
+                                const dx = mapToItem(lane, mouse.x, 0).x - pressX;
+                                if (!moved && Math.abs(dx) < 3) return;
+                                moved = true;
+                                const dms = Math.round(dx / lane.width * bar.viewMs);
+                                const limit = bar.source(block.source).duration;
+                                let did = false;
+                                if (mode === 0) did = bar.captions.shift(block.index, fromStart + dms, limit, first);
+                                else if (mode === 1) did = bar.captions.retime(block.index, fromStart + dms, block.end, limit, first);
+                                else did = bar.captions.retime(block.index, block.start, fromEnd + dms, limit, first);
+                                if (did) first = false;
+                                bar.seek(block.origin + (mode === 2 ? block.end - 1 : block.start));
+                            }
+                            onClicked: mouse => { if (mouse.button === Qt.LeftButton && !moved) bar.seek(block.origin + block.start); }
+                        }
+                        // Delete button, clear of the 6 px resize edge.
+                        Rectangle {
+                            visible: (drag.containsMouse || removeCaption.containsMouse) && !drag.pressed && block.width > 40
+                            x: block.width - width - 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 16
+                            height: 16
+                            radius: 2
+                            color: removeCaption.containsMouse ? Theme.closeHover : "#B3141414"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "×"
+                                color: Theme.textBright
+                                font.pixelSize: 12
+                            }
+                            MouseArea {
+                                id: removeCaption
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: bar.captions.remove(block.index)
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    // Which part of the file is in view.
+    // Which part of the track is in view.
     Rectangle {
         visible: bar.zoom > 1
         y: bar.height + 5
@@ -512,19 +658,27 @@ Item {
     HoverHandler {
         id: hover
         readonly property bool inTrack: point.position.y >= bar.rulerH && point.position.y < bar.rulerH + bar.waveH
-        cursorShape: inTrack && bar.handleAt(point.position.x) ? Qt.SizeHorCursor : Qt.ArrowCursor
+        cursorShape: area.moving >= 0 ? Qt.ClosedHandCursor
+                     : inTrack && bar.handleAt(point.position.x) ? Qt.SizeHorCursor : Qt.ArrowCursor
         onPointChanged: bar.hovered = hovered && inTrack ? bar.timeline.clipAt(bar.msAt(point.position.x)) : -1
         onHoveredChanged: if (!hovered) bar.hovered = -1
     }
 
-    // Ruler and waveform row: scrub, trim, split.
+    // Ruler and filmstrip row: scrub, trim, split, reorder.
     MouseArea {
+        id: area
         width: bar.width
         height: bar.rulerH + bar.waveH
         property var grab: null
         property bool first: false
         // Playhead at press time; the live one follows the dragged edge.
         property real snapMs: 0
+        // Clip under the press, which a hold lifts to move.
+        property int pressClip: -1
+        property real pressX: 0
+        property int moving: -1
+        property real grabX: 0
+        readonly property var drop: moving >= 0 ? bar.dropAt(moving, bar.msAt(mouseX)) : ({ to: 0, x: 0 })
 
         function snap(x) {
             return Math.abs(x - bar.xOf(snapMs)) <= 8 ? Math.round(snapMs) : bar.msAt(x);
@@ -540,15 +694,49 @@ Item {
             if (c) bar.seek(grab.start ? c.start : c.end - 1);
         }
 
+        Timer {
+            id: hold
+            interval: 350
+            onTriggered: {
+                if (area.pressClip < 0 || bar.clipCount < 2) return;
+                area.moving = area.pressClip;
+                area.grabX = area.pressX - bar.xOf(bar.clips[area.moving].start);
+            }
+        }
+
         onPressed: mouse => {
             grab = mouse.y >= bar.rulerH ? bar.handleAt(mouse.x) : null;
             first = true;
             snapMs = bar.position;
+            pressX = mouse.x;
+            pressClip = !grab && mouse.y >= bar.rulerH ? bar.timeline.clipAt(bar.msAt(mouse.x)) : -1;
+            if (pressClip >= 0) hold.restart();
             if (!grab) dragTo(mouse.x);
         }
-        onPositionChanged: mouse => dragTo(mouse.x)
-        onReleased: grab = null
+        onPositionChanged: mouse => {
+            if (moving >= 0) return;
+            // Dragging before the hold fires scrubs instead.
+            if (Math.abs(mouse.x - pressX) > 4) hold.stop();
+            dragTo(mouse.x);
+        }
+        onReleased: {
+            hold.stop();
+            if (moving >= 0) {
+                const from = moving, to = drop.to;
+                moving = -1;
+                if (bar.timeline.move(from, to)) bar.seek(bar.timeline.clips[to].start);
+            }
+            grab = null;
+            pressClip = -1;
+        }
+        onCanceled: {
+            hold.stop();
+            moving = -1;
+            grab = null;
+            pressClip = -1;
+        }
         onDoubleClicked: mouse => {
+            hold.stop();
             const seam = bar.seamAt(mouse.x);
             if (seam >= 0) {
                 bar.timeline.fillGap(seam);

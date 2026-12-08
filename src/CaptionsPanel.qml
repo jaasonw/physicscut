@@ -8,16 +8,24 @@ import Physicscut
 
 // Model / track / language pickers, speaker toggle and names, transcribe and
 // add buttons, then the caption list (click to jump, double-click to edit).
+// Transcribing and adding work on the video under the playhead (sourceIndex);
+// the list shows every video's captions.
 Rectangle {
     id: panel
 
     required property Transcriber transcriber
     required property url source
+    property int sourceIndex: 0
     required property int trackCount
+    // In the current video.
     required property real position
     property real duration: 0
     property bool playing: false
-    signal seek(real ms)
+    readonly property int pickedTrack: prefs.track
+    // A caption's start, in its own video.
+    signal seek(int source, real ms)
+    // The track picker changed (-1 = all mixed).
+    signal trackPicked(int track)
 
     readonly property var model: modelBox.currentIndex >= 0 ? transcriber.models[modelBox.currentIndex] ?? null : null
     readonly property bool whisper: !prefs.remote && model !== null && model.engine === "Whisper"
@@ -327,7 +335,10 @@ Rectangle {
                     enabled: !panel.transcriber.busy
                     model: ["All tracks mixed"].concat(Array.from({ length: panel.trackCount }, (_, i) => "Audio " + (i + 1)))
                     currentIndex: Math.min(prefs.track + 1, panel.trackCount)
-                    onActivated: index => prefs.track = index - 1
+                    onActivated: index => {
+                        prefs.track = index - 1;
+                        panel.trackPicked(prefs.track);
+                    }
                 }
                 Select {
                     id: langBox
@@ -430,7 +441,7 @@ Rectangle {
                     implicitHeight: 32
                     text: "Add caption"
                     enabled: !panel.transcriber.busy && panel.source.toString() !== ""
-                    onClicked: panel.transcriber.captions.insertAt(panel.position, panel.duration)
+                    onClicked: panel.transcriber.captions.insertAt(panel.position, panel.duration, panel.sourceIndex)
                 }
             }
 
@@ -529,7 +540,7 @@ Rectangle {
             readonly property int current: {
                 const caps = panel.transcriber.captions;
                 if (caps.revision < 0) return -1;
-                return caps.indexAt(panel.position);
+                return caps.indexAt(panel.position, panel.sourceIndex);
             }
             function syncToCurrent() {
                 if (current < 0 || editingAny || userScrolled) return;
@@ -563,6 +574,7 @@ Rectangle {
                 required property real end
                 required property string text
                 required property int speaker
+                required property int source
 
                 readonly property bool on: list.current === index
                 readonly property bool named: panel.transcriber.captions.speakers.length > 0
@@ -599,7 +611,7 @@ Rectangle {
                 HoverHandler { id: hover }
                 MouseArea {
                     anchors.fill: parent
-                    onClicked: panel.seek(row.start)
+                    onClicked: panel.seek(row.source, row.start)
                     onDoubleClicked: row.startEditing()
                 }
 
@@ -717,7 +729,7 @@ Rectangle {
                             anchors.fill: parent
                             anchors.margins: -3
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: panel.transcriber.captions.split(row.index, panel.position)
+                            onClicked: panel.transcriber.captions.split(row.index, row.source === panel.sourceIndex ? panel.position : -1)
                         }
                     }
                     Text {

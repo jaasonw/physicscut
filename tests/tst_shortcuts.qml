@@ -5,7 +5,7 @@ import Physicscut
 Item {
     Main {
         id: app
-        initialFile: ""
+        initialFiles: []
 
         TestCase {
             name: "Shortcuts"

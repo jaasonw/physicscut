@@ -88,6 +88,33 @@ Item {
             compare(tr.captions.count, 0);
         }
 
+        function test_holdAndDragMovesClip() {
+            verify(tl.split(5000));
+            mousePress(bar, 200, 50);
+            wait(450);  // past the hold
+            mouseMove(bar, 600, 50);
+            mouseMove(bar, 950, 50);
+            mouseRelease(bar, 950, 50);
+            compare(tl.clips.length, 2);
+            compare(tl.clips[0].in, 5000);
+            compare(tl.clips[1].in, 0);
+            // [0, 5s) starts its video over after the first run.
+            compare(tl.duration, 20000);
+            compare(tl.runs.length, 2);
+            verify(tl.undo());
+            compare(tl.clips[0].in, 0);
+        }
+
+        function test_quickDragScrubsInstead() {
+            verify(tl.split(5000));
+            mousePress(bar, 200, 50);
+            mouseMove(bar, 300, 50);
+            mouseMove(bar, 400, 50);
+            mouseRelease(bar, 400, 50);
+            compare(tl.clips[0].in, 0);
+            compare(root.pos, 4000);
+        }
+
         function test_clickSeeks() {
             mouseClick(bar, 500, 50);
             compare(root.pos, 5000);

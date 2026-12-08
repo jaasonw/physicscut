@@ -9,7 +9,8 @@
 #include "captions.h"
 #include "undo.h"
 
-// Editable caption list for QML. Times are source milliseconds.
+// Editable caption list for QML, across every loaded video. Times are
+// milliseconds in the caption's own video (its `source` index).
 class CaptionList : public QAbstractListModel {
   Q_OBJECT
   QML_ELEMENT
@@ -25,6 +26,7 @@ class CaptionList : public QAbstractListModel {
   static constexpr int kEnd = Qt::UserRole + 2;
   static constexpr int kText = Qt::UserRole + 3;
   static constexpr int kSpeaker = Qt::UserRole + 4;
+  static constexpr int kSource = Qt::UserRole + 5;
 
   using QAbstractListModel::QAbstractListModel;
 
@@ -42,23 +44,24 @@ class CaptionList : public QAbstractListModel {
   }
   [[nodiscard]] QStringList speakers() const { return names_; }
   [[nodiscard]] std::vector<std::string> speakerNames() const;
-  // Replaces every caption (a new transcript) as one undo step.
+  // Replaces video `source`'s captions (a new transcript) as one undo step.
   // speakers: how many distinct speakers the captions use.
-  void Reset(std::vector<physicscut::Caption> items, int speakers = 0);
+  void Reset(std::vector<physicscut::Caption> items, int speakers = 0,
+             int source = 0);
   [[nodiscard]] bool canUndo() const { return history_.CanUndo(); }
   [[nodiscard]] bool canRedo() const { return history_.CanRedo(); }
   bool Undo();
   bool Redo();
   void DropRedo() { history_.ClearRedo(); }
 
-  Q_INVOKABLE [[nodiscard]] int indexAt(qint64 ms) const;
-  Q_INVOKABLE [[nodiscard]] QString textAt(qint64 ms) const;
+  Q_INVOKABLE [[nodiscard]] int indexAt(qint64 ms, int source = 0) const;
+  Q_INVOKABLE [[nodiscard]] QString textAt(qint64 ms, int source = 0) const;
   Q_INVOKABLE void setText(int row, const QString& text);
   Q_INVOKABLE void remove(int row);
   // Empties the list and its history (a new file).
   Q_INVOKABLE void clear();
   // 1-based speaker of the caption showing at ms, or 0.
-  Q_INVOKABLE [[nodiscard]] int speakerAt(qint64 ms) const;
+  Q_INVOKABLE [[nodiscard]] int speakerAt(qint64 ms, int source = 0) const;
   Q_INVOKABLE void renameSpeaker(int speaker, const QString& name);
   // Moves a caption to the next speaker, wrapping back to the first.
   Q_INVOKABLE void cycleSpeaker(int row);
@@ -70,7 +73,7 @@ class CaptionList : public QAbstractListModel {
   Q_INVOKABLE bool shift(int row, qint64 start, qint64 limit,
                          bool record = true);
   // New empty caption at ms; its row, or -1 when there's no room there.
-  Q_INVOKABLE int insertAt(qint64 ms, qint64 limit);
+  Q_INVOKABLE int insertAt(qint64 ms, qint64 limit, int source = 0);
   // Splits row into two touching captions. textPos is a UTF-16 offset (-1
   // auto).
   Q_INVOKABLE bool split(int row, qint64 atMs = -1, int textPos = -1);

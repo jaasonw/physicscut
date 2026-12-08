@@ -8,6 +8,7 @@
 #include <QUrl>
 #include <QtQml/QQmlExtensionPlugin>
 
+#include "thumbs.h"
 #include "tool_path.h"
 
 Q_IMPORT_QML_PLUGIN(PhysicscutPlugin)
@@ -53,10 +54,11 @@ int main(int argc, char** argv) {
   app.installEventFilter(&unfocus);
 
   QQmlApplicationEngine engine;
+  engine.addImageProvider("thumbs", new ThumbProvider);
   const QStringList args = QGuiApplication::arguments();
-  engine.setInitialProperties(
-      {{"initialFile",
-        args.size() > 1 ? QUrl::fromLocalFile(args.at(1)) : QUrl()}});
+  QList<QUrl> files;
+  for (const QString& a : args.mid(1)) files.append(QUrl::fromLocalFile(a));
+  engine.setInitialProperties({{"initialFiles", QVariant::fromValue(files)}});
   QObject::connect(
       &engine, &QQmlApplicationEngine::objectCreationFailed, &app,
       [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);

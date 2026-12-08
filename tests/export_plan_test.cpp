@@ -12,12 +12,18 @@ using Args = std::vector<std::string>;
 
 namespace {
 
+std::vector<physicscut::Segment> Segs(const char* file, const Clips& clips,
+                                      int tracks) {
+  std::vector<physicscut::Segment> out;
+  for (const Range& r : clips) {
+    out.push_back({.file = file, .range = r, .audio_tracks = tracks});
+  }
+  return out;
+}
+
 void Basics() {
   CHECK(physicscut::Seconds(0) == "0.000");
   CHECK(physicscut::Seconds(61'005) == "61.005");
-  CHECK(
-      physicscut::MergeTouching({{0, 1'000}, {1'000, 2'000}, {3'000, 4'000}}) ==
-      (Clips{{0, 2'000}, {3'000, 4'000}}));
 }
 
 void Keyframes() {
@@ -45,7 +51,8 @@ void Keyframes() {
 }
 
 void Concat() {
-  const auto s = physicscut::ConcatScript("X:/it's.mp4", {{400, 1'500}});
+  const auto s =
+      physicscut::ConcatScript(Segs("X:/it's.mp4", {{400, 1'500}}, 0));
   CHECK(s ==
         "ffconcat version 1.0\n"
         "file 'X:/it'\\''s.mp4'\n"
@@ -70,7 +77,8 @@ void Concat() {
 
 void Reencode() {
   const Args a = physicscut::ReencodeArgs(
-      "in.mp4", {{1'000, 2'500}, {4'000, 5'000}}, 2, "hevc_nvenc", "out.mp4");
+      Segs("in.mp4", {{1'000, 2'500}, {4'000, 5'000}}, 2), "hevc_nvenc",
+      "out.mp4");
   const auto at = [&](std::string_view v) { return std::ranges::find(a, v); };
   CHECK(at("-filter_complex") != a.end());
   CHECK(*(at("-filter_complex") + 1) ==
@@ -83,8 +91,9 @@ void Reencode() {
   CHECK(*(at("-cq") + 1) == "26");
   CHECK(at("-tag:v") != a.end() && *(at("-tag:v") + 1) == "hvc1");
 
-  const Args vt = physicscut::ReencodeArgs(
-      "in.mp4", {{0, 1'000}}, 0, "hevc_videotoolbox", "o.mp4", {}, -1, 0, 0, 1);
+  const Args vt =
+      physicscut::ReencodeArgs(Segs("in.mp4", {{0, 1'000}}, 0),
+                               "hevc_videotoolbox", "o.mp4", {}, -1, 0, 0, 1);
   const auto vt_at = [&](std::string_view v) {
     return std::ranges::find(vt, v);
   };
@@ -92,19 +101,19 @@ void Reencode() {
   CHECK(*(vt_at("-q:v") + 1) == "60");
   CHECK(vt_at("-tag:v") != vt.end() && *(vt_at("-tag:v") + 1) == "hvc1");
 
-  const Args vt_mkv = physicscut::ReencodeArgs("in.mp4", {{0, 1'000}}, 0,
+  const Args vt_mkv = physicscut::ReencodeArgs(Segs("in.mp4", {{0, 1'000}}, 0),
                                                "hevc_videotoolbox", "o.mkv");
   CHECK(std::ranges::find(vt_mkv, "-tag:v") == vt_mkv.end());
 
-  const Args silent =
-      physicscut::ReencodeArgs("in.mp4", {{0, 1'000}}, 0, "libx264", "o.mp4");
+  const Args silent = physicscut::ReencodeArgs(Segs("in.mp4", {{0, 1'000}}, 0),
+                                               "libx264", "o.mp4");
   CHECK(std::ranges::find(silent, "[0:v:0]concat=n=1:v=1:a=0[v]") !=
         silent.end());
   CHECK(*(std::ranges::find(silent, "-crf") + 1) == "18");
 
   const Args rotated =
-      physicscut::ReencodeArgs("in.mp4", {{0, 1'000}}, 2, "libx264", "o.mp4",
-                               {.soft = {}, .burn = "s.srt"}, 1, 90);
+      physicscut::ReencodeArgs(Segs("in.mp4", {{0, 1'000}}, 2), "libx264",
+                               "o.mp4", {.soft = {}, .burn = "s.srt"}, 1, 90);
   const auto fc = std::ranges::find(rotated, "-filter_complex");
   CHECK(fc != rotated.end() &&
         *(fc + 1) ==
@@ -112,16 +121,16 @@ void Reencode() {
             "[cv]transpose=1,subtitles=filename='s.srt'[v]");
 
   const Args stripped =
-      physicscut::ReencodeArgs("in.mp4", {{0, 1'000}}, 2, "libx264", "o.mp4",
-                               {}, physicscut::kAudioNone, 270);
+      physicscut::ReencodeArgs(Segs("in.mp4", {{0, 1'000}}, 2), "libx264",
+                               "o.mp4", {}, physicscut::kAudioNone, 270);
   CHECK(std::ranges::find(stripped, "-an") != stripped.end());
   const auto sfc = std::ranges::find(stripped, "-filter_complex");
   CHECK(sfc != stripped.end() &&
         *(sfc + 1) == "[0:v:0]concat=n=1:v=1:a=0[cv];[cv]transpose=2[v]");
 
   const Args scaled =
-      physicscut::ReencodeArgs("in.mp4", {{0, 1'000}}, 0, "libx264", "o.mkv",
-                               {}, physicscut::kAudioNone, 0, 720, 2);
+      physicscut::ReencodeArgs(Segs("in.mp4", {{0, 1'000}}, 0), "libx264",
+                               "o.mkv", {}, physicscut::kAudioNone, 0, 720, 2);
   CHECK(*(std::ranges::find(scaled, "-crf") + 1) == "28");
   CHECK(std::ranges::find(scaled, "-movflags") == scaled.end());
   const auto scfc = std::ranges::find(scaled, "-filter_complex");
@@ -129,6 +138,28 @@ void Reencode() {
         *(scfc + 1) ==
             "[0:v:0]concat=n=1:v=1:a=0[cv];"
             "[cv]scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)'[v]");
+}
+
+void MixedVideos() {
+  // b.mp4 has no audio and another shape: silence and letterboxing.
+  std::vector<physicscut::Segment> segs = Segs("a.mp4", {{0, 1'000}}, 1);
+  segs.push_back({.file = "b.mp4", .range = {500, 2'500}, .audio_tracks = 0});
+  const Args a =
+      physicscut::ReencodeArgs(segs, "libx264", "o.mp4", {}, -1, 0, 0, 0,
+                               {.width = 1920, .height = 1080});
+  const auto at = [&](std::string_view v) { return std::ranges::find(a, v); };
+  CHECK(*(at("-filter_complex") + 1) ==
+        "[0:v:0]scale=1920:1080:force_original_aspect_ratio=decrease,"
+        "pad=1920:1080:-1:-1,setsar=1[f0];"
+        "[1:v:0]scale=1920:1080:force_original_aspect_ratio=decrease,"
+        "pad=1920:1080:-1:-1,setsar=1[f1];"
+        "[f0][0:a:0][f1][2:a]concat=n=2:v=1:a=1[v][a0]");
+  CHECK(at("anullsrc=r=48000:cl=stereo") != a.end());
+  CHECK(*(at("anullsrc=r=48000:cl=stereo") - 2) == "2.000");  // -t of b's clip
+  CHECK(physicscut::ConcatScript(segs) ==
+        "ffconcat version 1.0\n"
+        "file 'a.mp4'\ninpoint 0.000\noutpoint 1.000\n"
+        "file 'b.mp4'\ninpoint 0.500\noutpoint 2.500\n");
 }
 
 void Subtitles() {
@@ -145,7 +176,7 @@ void Subtitles() {
   CHECK(*(at(ll, "-c:s") + 1) == "srt");
 
   const Args re = physicscut::ReencodeArgs(
-      "in.mp4", {{0, 1'000}, {2'000, 3'000}}, 1, "libx264", "out.mp4",
+      Segs("in.mp4", {{0, 1'000}, {2'000, 3'000}}, 1), "libx264", "out.mp4",
       {.soft = "C:/t/s.srt", .burn = "s.srt"});
   CHECK(*(at(re, "-filter_complex") + 1) ==
         "[0:v:0][0:a:0][1:v:0][1:a:0]concat=n=2:v=1:a=1[cv][a0];"
@@ -188,6 +219,7 @@ int main() {
   Keyframes();
   Concat();
   Reencode();
+  MixedVideos();
   Subtitles();
   Encoders();
   Progress();

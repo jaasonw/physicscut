@@ -15,6 +15,7 @@ struct Caption {
   Ms end;
   std::string text;
   int speaker = 0;  // 1-based; 0 = not known
+  int source = 0;   // which loaded video; times are in it
   bool operator==(const Caption&) const = default;
 };
 
@@ -45,11 +46,11 @@ std::string ToAss(const std::vector<Caption>& captions,
                   const std::vector<std::string>& speaker_names = {},
                   bool include_names = true);
 
-// Moves source-time captions onto the output timeline of `clips` (sorted
-// keep-ranges). Captions entirely inside cuts are dropped; ones spanning a
-// cut close up with it.
+// Moves source-time captions onto the output timeline of `clips`, played in
+// order. Captions entirely inside cuts are dropped; ones spanning a cut close
+// up with it. Results carry source 0.
 std::vector<Caption> Remap(const std::vector<Caption>& captions,
-                           const std::vector<Range>& clips);
+                           const std::vector<Clip>& clips);
 
 // Gives each caption the speaker it overlaps most (0 when none), numbering
 // speakers by first appearance so "Speaker 1" talks first. Returns how many
@@ -64,6 +65,9 @@ std::vector<Caption> WithSpeakerNames(const std::vector<Caption>& captions,
 // Shortest caption a drag or insert can leave.
 inline constexpr Ms kMinCaption = 200;
 
+// Captions are kept sorted by (source, start); the edits below only clamp
+// against neighbours in the same video.
+//
 // Sets caption i to [start, end), clamped between its neighbours (and to
 // [0, limit] when limit > 0) and at least kMinCaption long. Passing the
 // current value for one edge keeps that edge still. False when unchanged.
@@ -75,10 +79,12 @@ bool RetimeCaption(std::vector<Caption>& captions, std::size_t i, Ms start,
 bool MoveCaption(std::vector<Caption>& captions, std::size_t i, Ms start,
                  Ms limit);
 
-// Adds an empty caption at `at`, up to `length` long or until the next one
-// starts. Returns its index; nullopt when `at` is taken or there's no room.
+// Adds an empty caption at `at` in video `source`, up to `length` long or until
+// the next one starts. Returns its index; nullopt when `at` is taken or there's
+// no room.
 std::optional<std::size_t> InsertCaption(std::vector<Caption>& captions, Ms at,
-                                         Ms limit, Ms length = 2000);
+                                         Ms limit, int source = 0,
+                                         Ms length = 2000);
 
 // Splits caption i into two touching captions with the same speaker.
 // text_pos in (0, text.size()) splits text there; otherwise at the nearest word
@@ -87,8 +93,8 @@ std::optional<std::size_t> InsertCaption(std::vector<Caption>& captions, Ms at,
 bool SplitCaption(std::vector<Caption>& captions, std::size_t i, Ms at_ms = -1,
                   int text_pos = -1);
 
-// Index of the caption showing at t, or -1.
-int CaptionAt(const std::vector<Caption>& captions, Ms t);
+// Index of the caption showing at t in video `source`, or -1.
+int CaptionAt(const std::vector<Caption>& captions, Ms t, int source = 0);
 
 // kVad, kProjector and kDiarizer are helper files, not speech models.
 enum class Engine : std::uint8_t {

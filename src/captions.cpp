@@ -154,25 +154,28 @@ std::string ToAss(const std::vector<Caption>& captions,
 }
 
 std::vector<Caption> Remap(const std::vector<Caption>& captions,
-                           const std::vector<Range>& clips) {
+                           const std::vector<Clip>& clips) {
   std::vector<Caption> out;
-  for (const Caption& c : captions) {
-    Ms before = 0;
-    Ms first = -1;
-    Ms last = -1;
-    for (const Range& r : clips) {
-      const Ms s = std::max(c.start, r.start);
-      const Ms e = std::min(c.end, r.end);
-      if (s < e) {
-        if (first < 0) first = before + (s - r.start);
-        last = before + (e - r.start);
+  const Caption* last = nullptr;  // caption the previous piece came from
+  Ms before = 0;
+  for (const Clip& r : clips) {
+    for (const Caption& c : captions) {
+      if (c.source != r.source) continue;
+      const Ms s = std::max(c.start, r.in);
+      const Ms e = std::min(c.end, r.out);
+      if (s >= e) continue;
+      const Ms start = before + (s - r.in);
+      const Ms end = before + (e - r.in);
+      // A caption spanning a cut closes up with it.
+      if (last == &c && out.back().end == start) {
+        out.back().end = end;
+      } else {
+        out.push_back(
+            {.start = start, .end = end, .text = c.text, .speaker = c.speaker});
       }
-      before += r.end - r.start;
+      last = &c;
     }
-    if (first >= 0) {
-      out.push_back(
-          {.start = first, .end = last, .text = c.text, .speaker = c.speaker});
-    }
+    before += r.out - r.in;
   }
   return out;
 }
@@ -251,9 +254,13 @@ std::size_t SplitIndex(std::string_view text, int text_pos, double ratio) {
 // Where caption i may sit. Tolerates captions that already overlap.
 std::pair<Ms, Ms> Room(const std::vector<Caption>& c, std::size_t i, Ms limit) {
   const Caption& cur = c.at(i);
-  const Ms lo = i > 0 ? std::min(c.at(i - 1).end, cur.start) : 0;
+  const Ms lo = i > 0 && c.at(i - 1).source == cur.source
+                    ? std::min(c.at(i - 1).end, cur.start)
+                    : 0;
   Ms hi = limit > 0 ? std::max(limit, cur.end) : INT64_MAX;
-  if (i + 1 < c.size()) hi = std::max(c.at(i + 1).start, cur.end);
+  if (i + 1 < c.size() && c.at(i + 1).source == cur.source) {
+    hi = std::max(c.at(i + 1).start, cur.end);
+  }
   return {lo, hi};
 }
 
@@ -287,14 +294,19 @@ bool MoveCaption(std::vector<Caption>& captions, std::size_t i, Ms start,
 }
 
 std::optional<std::size_t> InsertCaption(std::vector<Caption>& captions, Ms at,
-                                         Ms limit, Ms length) {
-  if (at < 0 || CaptionAt(captions, at) >= 0) return std::nullopt;
-  const auto next = std::ranges::upper_bound(captions, at, {}, &Caption::start);
+                                         Ms limit, int source, Ms length) {
+  if (at < 0 || CaptionAt(captions, at, source) >= 0) return std::nullopt;
+  const auto next = std::ranges::upper_bound(
+      captions, std::pair{source, at}, {},
+      [](const Caption& c) { return std::pair{c.source, c.start}; });
   Ms end = at + length;
-  if (next != captions.end()) end = std::min(end, next->start);
+  if (next != captions.end() && next->source == source) {
+    end = std::min(end, next->start);
+  }
   if (limit > 0) end = std::min(end, limit);
   if (end - at < kMinCaption) return std::nullopt;
-  const auto it = captions.insert(next, {.start = at, .end = end, .text = {}});
+  const auto it = captions.insert(
+      next, {.start = at, .end = end, .text = {}, .source = source});
   return static_cast<std::size_t>(it - captions.begin());
 }
 
@@ -331,21 +343,27 @@ bool SplitCaption(std::vector<Caption>& captions, std::size_t i, Ms at_ms,
   captions.at(i) = {.start = orig.start,
                     .end = mid,
                     .text = std::move(left),
-                    .speaker = orig.speaker};
+                    .speaker = orig.speaker,
+                    .source = orig.source};
   captions.insert(captions.begin() + static_cast<std::ptrdiff_t>(i + 1),
                   {.start = mid,
                    .end = orig.end,
                    .text = std::move(right),
-                   .speaker = orig.speaker});
+                   .speaker = orig.speaker,
+                   .source = orig.source});
   return true;
 }
 
-int CaptionAt(const std::vector<Caption>& captions, Ms t) {
-  // Captions are sorted by start; find the last one starting at or before t.
-  const auto it = std::ranges::upper_bound(captions, t, {}, &Caption::start);
+int CaptionAt(const std::vector<Caption>& captions, Ms t, int source) {
+  // Sorted by (source, start): the last one starting at or before t.
+  const auto it = std::ranges::upper_bound(
+      captions, std::pair{source, t}, {},
+      [](const Caption& c) { return std::pair{c.source, c.start}; });
   if (it == captions.begin()) return -1;
   const auto prev = std::prev(it);
-  return t < prev->end ? static_cast<int>(prev - captions.begin()) : -1;
+  return prev->source == source && t < prev->end
+             ? static_cast<int>(prev - captions.begin())
+             : -1;
 }
 
 Engine EngineOf(std::string_view filename) {

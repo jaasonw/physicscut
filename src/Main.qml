@@ -9,8 +9,24 @@ import QtMultimedia
 ApplicationWindow {
     id: win
 
-    required property url initialFile
-    readonly property bool loaded: player.source.toString() !== ""
+    // Command-line videos: the first opens, the rest are added after it.
+    required property list<url> initialFiles
+    readonly property bool loaded: timeline.duration > 0
+    // Track ms under the playhead (see Edit); the player shows the video there.
+    property real playhead: 0
+    // {source, ms, origin} at the playhead. Reads clips so edits re-run it.
+    readonly property var here: timeline.clips.length >= 0 ? timeline.locate(playhead) : null
+    readonly property int curSource: here ? here.source : 0
+    readonly property real srcMs: here ? here.ms : 0
+    readonly property var curInfo: timeline.sources[curSource] ?? { url: "", duration: 0, audioTracks: 0 }
+    // Playback wanted, across the reloads of switching videos.
+    property bool rolling: false
+    // Transport track choice, kept across videos.
+    property int pickedTrack: 0
+    // Track the waveform shows: whichever picker moved last (-1 = mixed).
+    property int waveTrack: 0
+    // Videos waiting to be probed and added.
+    property var addQueue: []
     readonly property bool isMac: Qt.platform.os === "osx"
     property bool helpVisible: false
     property real playbackSpeed: 1.0
@@ -27,7 +43,8 @@ ApplicationWindow {
     visible: true
     // Frameless: TitleBar draws the window controls, as in the design.
     flags: Qt.Window | Qt.FramelessWindowHint
-    title: loaded ? fileName(player.source) + " - physicscut" : "physicscut"
+    title: loaded ? fileName(timeline.sources[0].url) + (timeline.sources.length > 1 ? " +" + (timeline.sources.length - 1) : "")
+                    + " - physicscut" : "physicscut"
     color: Theme.canvas
     font.family: Theme.sans
     font.pixelSize: 13
@@ -53,42 +70,122 @@ ApplicationWindow {
         const cs = t % 100, s = Math.floor(t / 100) % 60, m = Math.floor(t / 6000);
         return m + ":" + String(s).padStart(2, "0") + "." + String(cs).padStart(2, "0");
     }
-    function open(u) {
+    // Replaces the edit with the first video; the rest are added after it.
+    function openAll(list) {
+        const urls = Array.from(list);
+        if (urls.length === 0) return;
         errorBar.text = "";
-        timeline.duration = 0;
+        rolling = false;
+        timeline.open("", 0, 0);
         transcriber.captions.clear();
         history.clear();
-        player.source = u;
+        playhead = 0;
+        addQueue = urls.slice(1);
+        player.pendingMs = -1;
+        player.origin = 0;
+        player.opening = true;
+        player.loadStarted = false;
+        player.source = urls[0];
         player.pause();
     }
+    function open(u) { openAll([u]); }
+    function addVideos(list) {
+        const urls = Array.from(list);
+        if (!loaded && !player.opening) {
+            openAll(urls);
+            return;
+        }
+        addQueue = addQueue.concat(urls);
+        if (!player.opening && probe.source.toString() === "") nextAdd();
+    }
+    function nextAdd() {
+        if (addQueue.length === 0) return;
+        probe.source = addQueue[0];
+        addQueue = addQueue.slice(1);
+    }
+    // A probed video goes in after the clip under the playhead.
+    function added(u, duration, tracks) {
+        probe.source = "";
+        const i = timeline.addSource(u, duration, tracks, playhead);
+        if (i >= 0) {
+            exportDialog.probe(u);
+            show(timeline.trackOf(i, 0), false);
+        }
+        nextAdd();
+    }
+    // Shows track time t, loading its video first when another is up.
+    function show(t, andPlay) {
+        const at = timeline.locate(t);
+        if (!at) return;
+        playhead = t;
+        const url = timeline.sources[at.source].url;
+        player.origin = at.origin;
+        if (player.source.toString() !== url.toString() || player.pendingMs >= 0) {
+            player.pendingMs = at.ms;
+            player.pendingPlay = andPlay;
+            if (player.source.toString() !== url.toString()) {
+                player.loadStarted = false;
+                player.source = url;
+            }
+            return;
+        }
+        player.position = at.ms;
+        if (andPlay && !player.playing) player.play();
+    }
+    function seekTo(t) { show(Math.min(Math.max(0, t), timeline.duration), rolling); }
+    // After an edit the playhead's footage may sit in another video now.
+    function resync() {
+        if (!loaded || player.opening) return;
+        const t = Math.min(playhead, timeline.duration);
+        const at = timeline.locate(t);
+        if (!at) return;
+        if (timeline.sources[at.source].url.toString() === player.source.toString() && at.origin === player.origin) {
+            playhead = t;
+            return;
+        }
+        show(t, rolling);
+    }
     function togglePlay() {
-        if (player.playing) {
+        if (rolling) {
+            rolling = false;
             player.pause();
             return;
         }
-        let p = timeline.nextPlayable(player.position);
+        let p = timeline.nextPlayable(playhead);
         if (p >= timeline.duration) p = timeline.nextPlayable(0);
-        if (p !== player.position) player.position = p;
-        player.play();
+        rolling = true;
+        show(p, true);
+    }
+    // The loaded video ran out: carry on with the next clip, if any.
+    function advance() {
+        if (!rolling || player.playing || player.pendingMs >= 0) return;
+        const next = timeline.nextPlayable(player.origin + player.duration);
+        if (next >= timeline.duration) rolling = false;
+        else show(next, true);
     }
     function removeOrRestore() {
-        const i = timeline.clipAt(player.position);
+        const i = timeline.clipAt(playhead);
         if (i >= 0) timeline.remove(i);
-        else timeline.fillGap(player.position);
+        else timeline.fillGap(playhead);
     }
     function trimToPlayhead(start) {
-        timeline.trim(timeline.clipAt(player.position), start, player.position, true);
+        timeline.trim(timeline.clipAt(playhead), start, playhead, true);
     }
-    function seekBy(ms) {
-        player.position = Math.min(Math.max(0, player.position + ms), player.duration);
+    // Moves the clip under the playhead one place, keeping the playhead on its frame.
+    function moveClipBy(direction) {
+        const i = timeline.clipAt(playhead);
+        if (i < 0) return;
+        const into = playhead - timeline.clips[i].start;
+        if (timeline.move(i, i + direction)) seekTo(timeline.clips[i + direction].start + into);
     }
+    function seekBy(ms) { seekTo(playhead + ms); }
     function stepPlaybackSpeed(delta) {
         let i = playbackSpeeds.indexOf(playbackSpeed);
         if (i < 0) i = playbackSpeeds.indexOf(1.0);
         playbackSpeed = playbackSpeeds[Math.max(0, Math.min(playbackSpeeds.length - 1, i + delta))];
     }
 
-    Component.onCompleted: if (initialFile.toString() !== "") open(initialFile)
+    Component.onCompleted: openAll(initialFiles)
 
     MediaPlayer {
         id: player
@@ -101,19 +198,92 @@ ApplicationWindow {
             muted: prefs.muted
         }
         onErrorOccurred: (error, message) => errorBar.text = message
-        onDurationChanged: timeline.duration = duration
+
+        // Track ms where the loaded video starts in the run being shown.
+        property real origin: 0
+        // Source ms to show once a newly set video loads (-1: none waiting).
+        property real pendingMs: -1
+        property bool pendingPlay: false
+        // The first video is loading; the edit starts once its length is known.
+        property bool opening: false
+        // Switching videos first reports the old one as loaded again; only a
+        // load that follows the new one starting counts.
+        property bool loadStarted: false
+
+        onMediaStatusChanged: {
+            if (mediaStatus === MediaPlayer.InvalidMedia) {
+                pendingMs = -1;
+                opening = false;
+                win.rolling = false;
+                return;
+            }
+            if (mediaStatus === MediaPlayer.EndOfMedia) {
+                Qt.callLater(win.advance);
+                return;
+            }
+            if (mediaStatus === MediaPlayer.LoadingMedia) loadStarted = true;
+            if (!loadStarted || (mediaStatus !== MediaPlayer.LoadedMedia && mediaStatus !== MediaPlayer.BufferedMedia)) return;
+            if (opening && duration > 0) {
+                opening = false;
+                timeline.open(source, duration, audioTracks.length);
+                exportDialog.probe(source);
+                win.nextAdd();
+            }
+            if (audioTracks.length > 0) activeAudioTrack = Math.min(win.pickedTrack, audioTracks.length - 1);
+            // Seeking from inside this handler makes the player reload.
+            if (pendingMs >= 0) Qt.callLater(takePending);
+        }
+        function takePending() {
+            if (pendingMs < 0) return;
+            const ms = pendingMs;
+            pendingMs = -1;
+            if (pendingPlay) {
+                position = ms;
+                play();
+            } else {
+                pause();
+                position = ms;
+            }
+        }
         // ponytail: skips cuts at position-update granularity, so a frame or two
         // of a cut can leak into preview. Export is unaffected.
         onPositionChanged: {
+            if (pendingMs >= 0 || opening) return;
+            win.playhead = origin + position;
             if (!playing) return;
-            const next = timeline.nextPlayable(position);
-            if (next >= timeline.duration) pause();
-            else if (next !== position) position = next;
+            const next = timeline.nextPlayable(win.playhead);
+            if (next >= timeline.duration) {
+                pause();
+                win.rolling = false;
+                return;
+            }
+            if (next !== win.playhead || timeline.locate(next).origin !== origin) win.show(next, true);
         }
     }
 
+    // Reads a video's length and tracks before it joins the edit.
+    MediaPlayer {
+        id: probe
+        onMediaStatusChanged: {
+            if (mediaStatus === MediaPlayer.LoadedMedia && duration > 0) {
+                const u = source, d = duration, n = audioTracks.length;
+                Qt.callLater(() => win.added(u, d, n));
+            } else if (mediaStatus === MediaPlayer.InvalidMedia) {
+                errorBar.text = "Could not open " + win.fileName(source);
+                Qt.callLater(() => {
+                    probe.source = "";
+                    win.nextAdd();
+                });
+            }
+        }
+    }
+    Connections {
+        target: timeline
+        function onChanged() { Qt.callLater(win.resync); }
+    }
+
     Timeline { id: timeline; objectName: "timeline" }
-    Transcriber { id: transcriber; objectName: "transcriber" }
+    Transcriber { id: transcriber; objectName: "transcriber"; target: win.curSource }
     // Ctrl+Z order across cuts and caption edits.
     History {
         id: history
@@ -125,8 +295,16 @@ ApplicationWindow {
     FileDialog {
         id: openDialog
         title: "Open video"
+        fileMode: FileDialog.OpenFiles
         nameFilters: ["Video (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.ts)", "All files (*)"]
-        onAccepted: win.open(selectedFile)
+        onAccepted: win.openAll(selectedFiles)
+    }
+    FileDialog {
+        id: addDialog
+        title: "Add videos"
+        fileMode: FileDialog.OpenFiles
+        nameFilters: ["Video (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.ts)", "All files (*)"]
+        onAccepted: win.addVideos(selectedFiles)
     }
 
     readonly property var audioTrackLabels: player.audioTracks.map((t, i) => {
@@ -136,9 +314,9 @@ ApplicationWindow {
 
     ExportDialog {
         id: exportDialog
-        source: player.source
+        source: timeline.sources.length > 0 ? timeline.sources[0].url : ""
         timeline: timeline
-        audioTracks: player.audioTracks.length
+        audioTracks: Math.max(0, ...timeline.sources.map(s => s.audioTracks))
         audioTrackLabels: win.audioTrackLabels
         sourceHeight: {
             const r = player.metaData.value(MediaMetaData.Resolution);
@@ -173,11 +351,14 @@ ApplicationWindow {
             sequence: index.toString()
             autoRepeat: false
             enabled: win.editing
-            onActivated: player.position = Math.round(player.duration * index / 10)
+            onActivated: win.seekTo(Math.round(timeline.duration * index / 10))
         }
     }
 
     Shortcut { sequence: "Ctrl+O"; enabled: !win.overlayOpen; onActivated: openDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+O"; enabled: win.loaded && !win.overlayOpen; onActivated: addDialog.open() }
+    Shortcut { sequence: "Alt+["; enabled: win.editing; onActivated: win.moveClipBy(-1) }
+    Shortcut { sequence: "Alt+]"; enabled: win.editing; onActivated: win.moveClipBy(1) }
     Shortcut { sequence: "Ctrl+S"; enabled: win.loaded && !win.overlayOpen; onActivated: exportDialog.open() }
     Shortcut { sequence: "Space"; enabled: win.editing; onActivated: win.togglePlay() }
     Shortcut { sequence: "Left"; enabled: win.editing; onActivated: win.seekBy(-1000) }
@@ -190,35 +371,37 @@ ApplicationWindow {
         sequence: "Ctrl+Left"
         enabled: win.editing
         onActivated: {
+            win.rolling = false;
             player.pause();
-            player.position = exportDialog.stepKeyframe(player.position, -1);
+            win.seekTo(win.here.origin + exportDialog.stepKeyframe(win.curInfo.url, win.srcMs, -1));
         }
     }
     Shortcut {
         sequence: "Ctrl+Right"
         enabled: win.editing
         onActivated: {
+            win.rolling = false;
             player.pause();
-            player.position = exportDialog.stepKeyframe(player.position, 1);
+            win.seekTo(win.here.origin + exportDialog.stepKeyframe(win.curInfo.url, win.srcMs, 1));
         }
     }
-    Shortcut { sequence: "["; enabled: win.editing; onActivated: player.position = timeline.edgeBefore(player.position) }
-    Shortcut { sequence: "]"; enabled: win.editing; onActivated: player.position = timeline.edgeAfter(player.position) }
+    Shortcut { sequence: "["; enabled: win.editing; onActivated: win.seekTo(timeline.edgeBefore(win.playhead)) }
+    Shortcut { sequence: "]"; enabled: win.editing; onActivated: win.seekTo(timeline.edgeAfter(win.playhead)) }
     Shortcut { sequence: "M"; autoRepeat: false; enabled: !win.overlayOpen && !win.typing; onActivated: prefs.muted = !prefs.muted }
     Shortcut { sequence: "Up"; enabled: !win.overlayOpen && !win.typing; onActivated: win.nudgeVolume(0.05) }
     Shortcut { sequence: "Down"; enabled: !win.overlayOpen && !win.typing; onActivated: win.nudgeVolume(-0.05) }
     Shortcut { sequence: "-"; enabled: win.editing; onActivated: win.stepPlaybackSpeed(-1) }
     Shortcut { sequences: ["=", "+"]; enabled: win.editing; onActivated: win.stepPlaybackSpeed(1) }
-    Shortcut { sequence: "S"; autoRepeat: false; enabled: win.editing; onActivated: timeline.split(player.position) }
+    Shortcut { sequence: "S"; autoRepeat: false; enabled: win.editing; onActivated: timeline.split(win.playhead) }
     Shortcut { sequence: "Z"; autoRepeat: false; enabled: win.editing; onActivated: timelineBar.toggleZoom() }
-    Shortcut { sequence: "C"; autoRepeat: false; enabled: win.editing; onActivated: transcriber.captions.insertAt(player.position, player.duration) }
+    Shortcut { sequence: "C"; autoRepeat: false; enabled: win.editing; onActivated: transcriber.captions.insertAt(win.srcMs, win.curInfo.duration, win.curSource) }
     Shortcut {
         sequence: "Shift+C"
         autoRepeat: false
         enabled: win.editing
         onActivated: {
-            const i = transcriber.captions.indexAt(player.position);
-            if (i >= 0) transcriber.captions.split(i, player.position);
+            const i = transcriber.captions.indexAt(win.srcMs, win.curSource);
+            if (i >= 0) transcriber.captions.split(i, win.srcMs);
         }
     }
     Shortcut { sequences: ["X", StandardKey.Delete, "Backspace"]; autoRepeat: false; enabled: win.editing; onActivated: win.removeOrRestore() }
@@ -238,10 +421,12 @@ ApplicationWindow {
         TitleBar {
             Layout.fillWidth: true
             window: win
-            fileName: win.loaded ? win.fileName(player.source) : ""
+            fileName: win.loaded ? win.fileName(win.curInfo.url) : ""
             canUndo: history.canUndo
             canRedo: history.canRedo
             canExport: win.loaded
+            canAdd: win.loaded
+            onAddFile: addDialog.open()
             onUndo: history.undo()
             onRedo: history.redo()
             onToggleHelp: win.helpVisible = !win.helpVisible
@@ -310,9 +495,9 @@ ApplicationWindow {
                         readonly property rect area: video.contentRect.width > 0 ? video.contentRect
                                                      : Qt.rect(0, 0, parent.width, parent.height)
                         readonly property string line: transcriber.captions.revision >= 0
-                                                       ? transcriber.captions.textAt(player.position) : ""
+                                                       ? transcriber.captions.textAt(win.srcMs, win.curSource) : ""
                         readonly property int speaker: transcriber.captions.revision >= 0
-                                                       ? transcriber.captions.speakerAt(player.position) : 0
+                                                       ? transcriber.captions.speakerAt(win.srcMs, win.curSource) : 0
                         function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
                         visible: line !== ""
                         width: Math.min(overlayText.implicitWidth, area.width - 80) + 32
@@ -366,7 +551,7 @@ ApplicationWindow {
                     }
                     DropArea {
                         anchors.fill: parent
-                        onDropped: drop => { if (drop.hasUrls) win.open(drop.urls[0]); }
+                        onDropped: drop => { if (drop.hasUrls) win.openAll(drop.urls); }
                     }
                 }
 
@@ -383,14 +568,14 @@ ApplicationWindow {
                         spacing: 6
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: win.fmt(player.position)
+                            text: win.fmt(win.playhead)
                             color: Theme.text
                             font.family: Theme.mono
                             font.pixelSize: 12
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "/ " + win.fmt(player.duration)
+                            text: "/ " + win.fmt(timeline.duration)
                             color: Theme.faint
                             font.family: Theme.mono
                             font.pixelSize: 12
@@ -472,7 +657,7 @@ ApplicationWindow {
                             Canvas {
                                 id: playIcon
                                 anchors.fill: parent
-                                property bool playing: player.playing
+                                property bool playing: win.rolling
                                 onPlayingChanged: requestPaint()
                                 onPaint: {
                                     const g = getContext("2d");
@@ -520,7 +705,11 @@ ApplicationWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             model: win.audioTrackLabels
                             currentIndex: player.activeAudioTrack
-                            onActivated: index => player.activeAudioTrack = index
+                            onActivated: index => {
+                                player.activeAudioTrack = index;
+                                win.pickedTrack = index;
+                                win.waveTrack = index;
+                            }
                         }
                         Btn {
                             kind: "ghost"
@@ -590,12 +779,17 @@ ApplicationWindow {
                 Layout.preferredWidth: 340
                 visible: win.loaded
                 transcriber: transcriber
-                source: player.source
-                trackCount: player.audioTracks.length
-                position: player.position
-                duration: player.duration
-                playing: player.playing
-                onSeek: ms => player.position = ms
+                source: win.curInfo.url
+                sourceIndex: win.curSource
+                trackCount: Math.max(0, win.curInfo.audioTracks)
+                position: win.srcMs
+                duration: win.curInfo.duration
+                playing: win.rolling
+                onSeek: (source, ms) => {
+                    const t = timeline.trackOf(source, ms);
+                    if (t >= 0) win.seekTo(t);
+                }
+                onTrackPicked: track => win.waveTrack = track
             }
         }
 
@@ -606,6 +800,12 @@ ApplicationWindow {
             color: Theme.timelineBg
             Rectangle { width: parent.width; height: 1; color: Theme.divider }
 
+            // Videos dropped here join the edit instead of replacing it.
+            DropArea {
+                anchors.fill: parent
+                onDropped: drop => { if (drop.hasUrls) win.addVideos(drop.urls); }
+            }
+
             TimelineBar {
                 id: timelineBar
                 anchors.fill: parent
@@ -615,12 +815,11 @@ ApplicationWindow {
                 anchors.bottomMargin: 14
                 enabled: win.loaded
                 timeline: timeline
-                position: player.position
-                source: player.source
-                audioTrack: player.activeAudioTrack
+                position: win.playhead
+                audioTrack: win.waveTrack
                 captions: transcriber.captions
                 keyframes: exportDialog.keyframes
-                onSeek: ms => player.position = ms
+                onSeek: ms => win.seekTo(ms)
             }
         }
     }
@@ -667,13 +866,14 @@ ApplicationWindow {
                 Repeater {
                     model: [
                         { keys: "Space", action: "Play / pause" },
-                        { keys: "0–9", action: "Jump to 0%–90% of the video" },
+                        { keys: "0–9", action: "Jump to 0%–90% of the timeline" },
                         { keys: "← / →", action: "Move playhead 1 s" },
                         { keys: win.isMac ? "⇧← / ⇧→" : "Shift ← / →", action: "Move playhead 5 s" },
                         { keys: win.isMac ? "⌥← / ⌥→" : "Alt ← / →", action: "Move playhead 0.2 s" },
                         { keys: win.isMac ? "⌘← / ⌘→" : "Ctrl ← / →", action: "Previous / next keyframe" },
                         { keys: "[ / ]", action: "Previous / next clip edge" },
                         { keys: "S", action: "Split clip at playhead" },
+                        { keys: win.isMac ? "⌥[ / ⌥]" : "Alt [ / ]", action: "Move clip earlier / later (or hold and drag it)" },
                         { keys: win.isMac ? "X / ⌫" : "X / Del / ⌫", action: "Remove clip or restore cut" },
                         { keys: win.isMac ? "⌥Space / I" : "Ctrl Space / I", action: "Clip start to playhead" },
                         { keys: win.isMac ? "⇧⌥Space / O" : "Ctrl Shift Space / O", action: "Clip end to playhead" },
@@ -683,7 +883,8 @@ ApplicationWindow {
                         { keys: win.isMac ? "⇧C" : "Shift C", action: "Split caption at playhead" },
                         { keys: "M", action: "Mute / unmute (↑ / ↓ volume)" },
                         { keys: "- / +", action: "Slower / faster playback" },
-                        { keys: win.isMac ? "⌘O" : "Ctrl O", action: "Open a video" },
+                        { keys: win.isMac ? "⌘O" : "Ctrl O", action: "Open videos" },
+                        { keys: win.isMac ? "⇧⌘O" : "Ctrl Shift O", action: "Add videos after the clip under the playhead" },
                         { keys: win.isMac ? "⌘S" : "Ctrl S", action: "Export" },
                         { keys: win.isMac ? "⌘Q / Q" : "Q", action: "Quit" },
                         { keys: "?", action: "Show these shortcuts" }

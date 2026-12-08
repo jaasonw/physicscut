@@ -21,6 +21,8 @@
 class Transcriber : public QObject {
   Q_OBJECT
   QML_ELEMENT
+  // Video index (in the timeline) the next transcript's captions belong to.
+  Q_PROPERTY(int target MEMBER target_ NOTIFY targetChanged)
   Q_PROPERTY(QVariantList models READ models NOTIFY modelsChanged)
   Q_PROPERTY(
       QString modelsDir READ modelsDir WRITE setModelsDir NOTIFY modelsChanged)
@@ -87,6 +89,7 @@ class Transcriber : public QObject {
   void modelsChanged();
   void remoteModelsChanged();
   void stateChanged();
+  void targetChanged();
 
  private:
   void Work(const QString& source, const QString& model_path, int track,
@@ -106,6 +109,8 @@ class Transcriber : public QObject {
               std::vector<physicscut::Caption>& captions, QString* error);
 
   CaptionList captions_;
+  int target_ = 0;
+  int running_target_ = 0;  // target_ when the running job started
   QVariantList models_;
   QVariantList remote_models_;
   QString models_dir_;

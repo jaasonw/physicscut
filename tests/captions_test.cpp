@@ -61,7 +61,7 @@ void Formats() {
 
 void Remapping() {
   // Keep [0,2000) and [5000,9000).
-  const std::vector<physicscut::Range> clips{{0, 2'000}, {5'000, 9'000}};
+  const std::vector<physicscut::Clip> clips{{0, 0, 2'000}, {0, 5'000, 9'000}};
   const Caps src{
       {500, 1'500, "kept"},
       {1'500, 6'000, "spans the cut"},
@@ -74,6 +74,21 @@ void Remapping() {
             {1'500, 3'000, "spans the cut"},
             {5'000, 6'000, "runs past the end"},
         }));
+
+  // Two videos, the second played first and the first cut in two.
+  Caps two{{0, 1'000, "a0"}, {3'000, 5'000, "a1"}};
+  two.push_back({.start = 500, .end = 1'500, .text = "b", .source = 1});
+  CHECK(physicscut::Remap(two,
+                          {{1, 0, 2'000}, {0, 4'000, 6'000}, {0, 0, 4'000}}) ==
+        (Caps{{500, 1'500, "b"},
+              {2'000, 3'000, "a1"},
+              {4'000, 5'000, "a0"},
+              {7'000, 8'000, "a1"}}));
+  CHECK(physicscut::CaptionAt(two, 600, 1) == 2);
+  CHECK(physicscut::CaptionAt(two, 1'200) == -1);
+  CHECK(physicscut::InsertCaption(two, 1'600, 9'000, 1) == 3U);
+  CHECK(two[3].source == 1);
+  CHECK(two[3].end == 3'600);  // b's neighbours in video 0 don't limit it
 }
 
 void Lookup() {
@@ -145,7 +160,7 @@ void Speakers() {
   CHECK(named[3].text == "silence");
 
   // Remap carries the speaker through.
-  CHECK(physicscut::Remap(caps, {{0, 3'000}})[1].speaker == 2);
+  CHECK(physicscut::Remap(caps, {{0, 0, 3'000}})[1].speaker == 2);
   CHECK(physicscut::EngineOf("diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf") ==
         Engine::kDiarizer);
 }

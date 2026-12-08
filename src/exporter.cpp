@@ -34,7 +34,7 @@ QStringList ToQt(const std::vector<std::string>& args) {
 // Captions moved onto the output timeline, dropping empty lines.
 std::vector<physicscut::Caption> OutputCaptions(
     const CaptionList* captions,
-    const std::vector<physicscut::Range>& out_clips) {
+    const std::vector<physicscut::Clip>& out_clips) {
   if (captions == nullptr) return {};
   auto out = physicscut::Remap(captions->items(), out_clips);
   std::erase_if(out,
@@ -194,14 +194,7 @@ Exporter::Exporter(QObject* parent) : QObject(parent) {
     });
   }
 
-  connect(&probe_, &QProcess::finished, this, [this](int code) {
-    if (code == 0) {
-      keyframes_ = physicscut::ParseKeyframes(
-          probe_.readAllStandardOutput().toStdString());
-    }
-    probed_ = true;  // even when empty: no keyframes means no snapping
-    emit stateChanged();
-  });
+  connect(&probe_, &QProcess::finished, this, &Exporter::OnProbeFinished);
   connect(&run_, &QProcess::readyReadStandardOutput, this, [this] {
     while (run_.canReadLine()) {
       const QByteArray line = run_.readLine().trimmed();
@@ -224,12 +217,22 @@ Exporter::Exporter(QObject* parent) : QObject(parent) {
           });
 }
 
-Exporter::~Exporter() { cancel_encoder_probe_ = true; }
+Exporter::~Exporter() {
+  cancel_encoder_probe_ = true;
+  // finished would call back into a half-destroyed object.
+  probe_.disconnect(this);
+  probe_.kill();
+  probe_.waitForFinished();
+}
 
-QVariantList Exporter::keyframes() const {
-  QVariantList out;
-  out.reserve(static_cast<qsizetype>(keyframes_.size()));
-  for (const physicscut::Ms ms : keyframes_) out.append(qint64{ms});
+QVariantMap Exporter::keyframes() const {
+  QVariantMap out;
+  for (const auto& [path, m] : media_) {
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(m.keyframes.size()));
+    for (const physicscut::Ms ms : m.keyframes) list.append(qint64{ms});
+    out.insert(QUrl::fromLocalFile(path).toString(), list);
+  }
   return out;
 }
 
@@ -246,30 +249,169 @@ QVariantList Exporter::encoders() const {
 }
 
 void Exporter::probe(const QUrl& source) {
-  probe_.kill();
-  probe_.waitForFinished();
-  keyframes_.clear();
-  probed_ = false;
+  const QString path = source.toLocalFile();
+  if (path.isEmpty() || media_.contains(path) || path == probing_ ||
+      std::ranges::find(probe_queue_, path) != probe_queue_.end()) {
+    return;
+  }
+  probe_queue_.push_back(path);
+  if (probing_.isEmpty()) ProbeNext();
   emit stateChanged();
+}
+
+void Exporter::OnProbeFinished(int code) {
+  Media& m = media_[probing_];
+  const QByteArray out = probe_.readAllStandardOutput();
+  if (code == 0 && probing_streams_) {
+    const QJsonArray streams =
+        QJsonDocument::fromJson(out).object().value("streams").toArray();
+    m.streams = QString::fromUtf8(QJsonDocument(streams).toJson());
+    for (const QJsonValue v : streams) {
+      const QJsonObject st = v.toObject();
+      if (st.value("codec_type").toString() == "video") {
+        m.width = st.value("width").toInt();
+        m.height = st.value("height").toInt();
+        break;
+      }
+    }
+  } else if (code == 0) {
+    m.keyframes = physicscut::ParseKeyframes(out.toStdString());
+  }
+  // Even when empty: no keyframes means no snapping.
+  if (probing_streams_) {
+    probing_streams_ = false;
+    probe_.start(Tool("ffprobe"),
+                 {"-v", "error", "-select_streams", "v:0", "-show_entries",
+                  "packet=pts_time,flags", "-of", "csv=p=0", probing_});
+    return;
+  }
+  probing_.clear();
+  ProbeNext();
+}
+
+void Exporter::ProbeNext() {
   const QString ffprobe = Tool("ffprobe");
-  if (ffprobe.isEmpty()) {
-    probed_ = true;  // lossless falls back to unsnapped starts
+  // Without ffprobe lossless falls back to unsnapped starts.
+  if (probe_queue_.empty() || ffprobe.isEmpty()) {
+    probe_queue_.clear();
     emit stateChanged();
     return;
   }
-  probe_.start(ffprobe, {"-v", "error", "-select_streams", "v:0",
-                         "-show_entries", "packet=pts_time,flags", "-of",
-                         "csv=p=0", source.toLocalFile()});
+  probing_ = probe_queue_.front();
+  probe_queue_.pop_front();
+  probing_streams_ = true;
+  probe_.start(
+      ffprobe,
+      {"-v", "error", "-show_entries",
+       "stream=codec_type,codec_name,width,height,pix_fmt,sample_rate,channels",
+       "-of", "json", probing_});
+}
+
+const Exporter::Media* Exporter::MediaOf(const QString& path) const {
+  const auto it = media_.find(path);
+  return it == media_.end() ? nullptr : &it->second;
+}
+
+std::vector<physicscut::Clip> Exporter::Snapped(
+    const std::vector<physicscut::Clip>& clips,
+    const std::vector<QString>& paths) const {
+  std::vector<physicscut::Clip> out = clips;
+  for (physicscut::Clip& c : out) {
+    const Media* m = MediaOf(paths.at(static_cast<std::size_t>(c.source)));
+    if (m == nullptr) continue;
+    c.in = physicscut::SnapStarts({{.start = c.in, .end = c.out}}, m->keyframes)
+               .front()
+               .start;
+  }
+  return out;
+}
+
+std::vector<physicscut::Segment> Exporter::Segments(
+    const std::vector<physicscut::Clip>& clips) const {
+  std::vector<physicscut::Segment> out;
+  out.reserve(clips.size());
+  for (const physicscut::Clip& c : clips) {
+    const auto i = static_cast<std::size_t>(c.source);
+    out.push_back({.file = paths_.at(i).toStdString(),
+                   .range = {.start = c.in, .end = c.out},
+                   .audio_tracks = tracks_.at(i)});
+  }
+  return out;
 }
 
 qint64 Exporter::maxSnap(Timeline* timeline) const {
   if (timeline == nullptr) return 0;
-  return physicscut::MaxSnap(
-      physicscut::MergeTouching(timeline->edit().clips()), keyframes_);
+  physicscut::Ms most = 0;
+  for (const physicscut::Clip& c :
+       physicscut::MergeTouching(timeline->edit().clips())) {
+    const Media* m = MediaOf(timeline->SourceUrl(c.source).toLocalFile());
+    if (m != nullptr) {
+      most = std::max(most, physicscut::MaxSnap({{.start = c.in, .end = c.out}},
+                                                m->keyframes));
+    }
+  }
+  return most;
 }
 
-qint64 Exporter::stepKeyframe(qint64 pos, int direction) const {
-  return physicscut::StepKeyframe(keyframes_, pos, direction);
+bool Exporter::canJoinLossless(Timeline* timeline) const {
+  if (timeline == nullptr) return true;
+  const Media* first = nullptr;
+  for (const physicscut::Clip& c : timeline->edit().clips()) {
+    const QString path = timeline->SourceUrl(c.source).toLocalFile();
+    const Media* m = MediaOf(path);
+    if (m == nullptr) {
+      if (c.source != 0) return false;  // not probed (yet)
+      continue;
+    }
+    if (first == nullptr) first = m;
+    if (m->streams != first->streams) return false;
+  }
+  return true;
+}
+
+qint64 Exporter::stepKeyframe(const QUrl& source, qint64 pos,
+                              int direction) const {
+  const Media* m = MediaOf(source.toLocalFile());
+  return m == nullptr ? pos
+                      : physicscut::StepKeyframe(m->keyframes, pos, direction);
+}
+
+bool Exporter::Validate(Timeline* timeline, bool empty, bool several) {
+  if (lossless_ && burn_) {
+    Fail("Burning captions in needs Re-encode.");
+    return false;
+  }
+  if (lossless_ && scale_height_ > 0) {
+    Fail("Downscaling needs Re-encode.");
+    return false;
+  }
+  if (empty) {
+    Fail("Nothing to export: every part is cut.");
+    return false;
+  }
+  if (overwrite_ && several) {
+    Fail("Cannot overwrite the original when the edit uses several videos.");
+    return false;
+  }
+  if (lossless_ && !canJoinLossless(timeline)) {
+    Fail("These videos differ in format; join them with Re-encode.");
+    return false;
+  }
+  return true;
+}
+
+// Videos by source index; `source`, when given, stands for the first.
+void Exporter::GatherSources(const Timeline* timeline, const QUrl& source,
+                             int fallback_tracks) {
+  paths_.clear();
+  tracks_.clear();
+  for (std::size_t i = 0; i < timeline->edit().sources().size(); ++i) {
+    const auto s = static_cast<int>(i);
+    const QString path = timeline->SourceUrl(s).toLocalFile();
+    paths_.push_back(i == 0 && !source.isEmpty() ? source.toLocalFile() : path);
+    const int tracks = timeline->SourceTracks(s);
+    tracks_.push_back(tracks >= 0 ? tracks : fallback_tracks);
+  }
 }
 
 bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
@@ -289,7 +431,7 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
   burn_ = options.value("burn").toBool();
   sidecar_srt_ = options.value("srt").toBool();
   sidecar_vtt_ = options.value("vtt").toBool();
-  audio_tracks_ = options.value("audioTracks").toInt();
+  const int fallback_tracks = options.value("audioTracks").toInt();
   audio_track_ = options.value("audioTrack", physicscut::kAudioAll).toInt();
   rotation_ = options.value("rotation", 0).toInt();
   scale_height_ = options.value("scaleHeight", 0).toInt();
@@ -302,24 +444,26 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
   overwrite_ = options.value("overwrite").toBool();
   replacing_ = false;
 
-  src_ = source.toLocalFile();
+  GatherSources(timeline, source, fallback_tracks);
+  const auto clips = physicscut::MergeTouching(timeline->edit().clips());
+  src_ = paths_.empty() ? source.toLocalFile() : paths_.front();
+  bool several = false;
+  for (const physicscut::Clip& c : clips) {
+    several = several || paths_.at(static_cast<std::size_t>(c.source)) != src_;
+  }
   const QString base_output = overwrite_ ? src_ : output.toLocalFile();
   if (base_output.isEmpty()) {
     Fail("Choose where to save the export.");
     return false;
   }
-  if (lossless_ && burn_) {
-    Fail("Burning captions in needs Re-encode.");
-    return false;
-  }
-  if (lossless_ && scale_height_ > 0) {
-    Fail("Downscaling needs Re-encode.");
-    return false;
-  }
-  const auto clips = physicscut::MergeTouching(timeline->edit().clips());
-  if (clips.empty()) {
-    Fail("Nothing to export: every part is cut.");
-    return false;
+  if (!Validate(timeline, clips.empty(), several)) return false;
+  fit_ = {};
+  if (several && !lossless_) {
+    // Clips of other shapes letterbox into the first clip's frame.
+    if (const Media* m = MediaOf(
+            paths_.at(static_cast<std::size_t>(clips.front().source)))) {
+      fit_ = {.width = m->width, .height = m->height};
+    }
   }
   if (overwrite_ && separate && clips.size() > 1) {
     Fail("Cannot overwrite the original when exporting separate clips.");
@@ -342,23 +486,27 @@ bool Exporter::start(const QUrl& source, const QUrl& output, Timeline* timeline,
 }
 
 bool Exporter::QueueJobs(const QString& base_output,
-                         const std::vector<physicscut::Range>& clips,
+                         const std::vector<physicscut::Clip>& clips,
                          CaptionList* captions, bool separate) {
-  const auto out_clips =
-      lossless_ ? physicscut::SnapStarts(clips, keyframes_) : clips;
+  const auto out_clips = lossless_ ? Snapped(clips, paths_) : clips;
+  const auto is_source = [this](const QString& path) {
+    return std::ranges::any_of(paths_, [&](const QString& p) {
+      return QFileInfo(path) == QFileInfo(p);
+    });
+  };
   total_ = 0;
   if (separate && clips.size() > 1) {
     for (std::size_t i = 0; i < clips.size(); ++i) {
       const QString path = QString::fromStdString(physicscut::ClipOutputPath(
           base_output.toStdString(), i, clips.size()));
-      if (QFileInfo(path) == QFileInfo(src_)) {
+      if (is_source(path)) {
         jobs_.clear();
         Fail("Pick a different file than the source.");
         return false;
       }
-      const std::vector<physicscut::Range> one_clip{clips[i]};
-      const std::vector<physicscut::Range> one_out{out_clips[i]};
-      const physicscut::Ms dur = out_clips[i].end - out_clips[i].start;
+      const std::vector<physicscut::Clip> one_clip{clips[i]};
+      const std::vector<physicscut::Clip> one_out{out_clips[i]};
+      const physicscut::Ms dur = out_clips[i].out - out_clips[i].in;
       total_ += dur;
       jobs_.push_back({.output = path,
                        .clips = one_clip,
@@ -368,7 +516,7 @@ bool Exporter::QueueJobs(const QString& base_output,
     }
     return true;
   }
-  if (!overwrite_ && QFileInfo(base_output) == QFileInfo(src_)) {
+  if (!overwrite_ && is_source(base_output)) {
     Fail("Pick a different file than the source.");
     return false;
   }
@@ -381,7 +529,7 @@ bool Exporter::QueueJobs(const QString& base_output,
                                       .arg(QCoreApplication::applicationPid())
                                       .arg(ext));
   }
-  for (const physicscut::Range& r : out_clips) total_ += r.end - r.start;
+  for (const physicscut::Clip& c : out_clips) total_ += c.out - c.in;
   jobs_.push_back({.output = job_out,
                    .clips = clips,
                    .out_clips = out_clips,
@@ -455,17 +603,15 @@ void Exporter::StartNextJob() {
       Fail("Could not write a temporary file.");
       return;
     }
-    script_->write(
-        physicscut::ConcatScript(src_.toStdString(), job.out_clips).c_str());
+    script_->write(physicscut::ConcatScript(Segments(job.out_clips)).c_str());
     script_->close();
     args = physicscut::LosslessArgs(script_->fileName().toStdString(),
                                     output_.toStdString(), subs.soft,
                                     audio_track_, rotation_, source_rotation_);
   } else {
-    args = physicscut::ReencodeArgs(src_.toStdString(), job.clips,
-                                    audio_tracks_, encoder_.toStdString(),
+    args = physicscut::ReencodeArgs(Segments(job.clips), encoder_.toStdString(),
                                     output_.toStdString(), subs, audio_track_,
-                                    rotation_, scale_height_, quality_);
+                                    rotation_, scale_height_, quality_, fit_);
   }
   run_.start(ffmpeg_, ToQt(args));
   emit stateChanged();

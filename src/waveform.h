@@ -18,7 +18,11 @@ class Waveform : public QQuickPaintedItem {
   Q_OBJECT
   QML_ELEMENT
   Q_PROPERTY(QUrl source READ source WRITE setSource NOTIFY sourceChanged)
+  // track < 0 mixes all trackCount tracks; a track past the last shows the
+  // last. trackCount 0 means the video has no sound.
   Q_PROPERTY(int track READ track WRITE setTrack NOTIFY trackChanged)
+  Q_PROPERTY(
+      int trackCount READ trackCount WRITE setTrackCount NOTIFY trackChanged)
   Q_PROPERTY(
       qreal duration READ duration WRITE setDuration NOTIFY durationChanged)
   Q_PROPERTY(
@@ -43,6 +47,8 @@ class Waveform : public QQuickPaintedItem {
   void setSource(const QUrl& source);
   [[nodiscard]] int track() const { return track_; }
   void setTrack(int track);
+  [[nodiscard]] int trackCount() const { return track_count_; }
+  void setTrackCount(int count);
   [[nodiscard]] qreal duration() const { return duration_; }
   void setDuration(qreal ms);
   [[nodiscard]] qreal viewStart() const { return view_start_; }
@@ -74,6 +80,7 @@ class Waveform : public QQuickPaintedItem {
 
   QUrl source_;
   int track_ = 0;
+  int track_count_ = 1;
   qreal duration_ = 0;
   qreal view_start_ = 0;
   QColor color_ = Qt::gray;

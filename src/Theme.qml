@@ -38,6 +38,7 @@ QtObject {
     // Timeline.
     readonly property color waveBg: "#2A2A2A"
     readonly property color wave: "#5C5C5C"
+    readonly property color filmWave: "#D9FFFFFF"     // over the filmstrip
     readonly property color waveMid: "#333333"
     readonly property color tickMajor: "#5A5A5A"
     readonly property color tickMinor: "#4A4A4A"

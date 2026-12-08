@@ -52,6 +52,13 @@ void Waveform::setTrack(int track) {
   ScheduleRestart();
 }
 
+void Waveform::setTrackCount(int count) {
+  if (count == track_count_) return;
+  track_count_ = count;
+  emit trackChanged();
+  ScheduleRestart();
+}
+
 void Waveform::setDuration(qreal ms) {
   if (ms == duration_) return;
   duration_ = ms;
@@ -108,10 +115,13 @@ void Waveform::Restart() {
   carry_.clear();
   update();
   const QString ffmpeg = physicscut::FindTool("ffmpeg");
-  if (!source_.isLocalFile() || ffmpeg.isEmpty()) return;
+  if (!source_.isLocalFile() || ffmpeg.isEmpty() || track_count_ == 0) return;
+  const int count = std::max(1, track_count_);
+  const int track =
+      track_ < 0 && count > 1 ? -1 : std::clamp(track_, 0, count - 1);
   QStringList args;
   for (const std::string& a : physicscut::AudioDecodeArgs(
-           source_.toLocalFile().toStdString(), std::max(0, track_), 1)) {
+           source_.toLocalFile().toStdString(), track, count)) {
     args.append(QString::fromStdString(a));
   }
   last_paint_.start();
@@ -142,16 +152,17 @@ void Waveform::paint(QPainter* painter) {
   const qreal ms_per_px = duration_ / width();
   std::vector<QLineF> lines;
   lines.reserve(static_cast<std::size_t>(width()));
-  const auto played_px =
-      static_cast<int>(std::floor((playhead_ - view_start_) / ms_per_px));
+  const auto played_px = static_cast<int>(std::clamp(
+      std::floor((playhead_ - view_start_) / ms_per_px), -1.0, width() + 1));
   std::size_t played_lines = 0;
   for (int x = 0; x < static_cast<int>(width()); ++x) {
     if (x == played_px) played_lines = lines.size();
-    const auto from =
-        static_cast<std::size_t>((view_start_ + (x * ms_per_px)) / kBinMs);
+    // A view can start before the audio does (a later video on the track).
+    const qreal t = view_start_ + (x * ms_per_px);
+    if (t < 0) continue;
+    const auto from = static_cast<std::size_t>(t / kBinMs);
     const auto to =
-        std::max(from + 1, static_cast<std::size_t>(
-                               (view_start_ + ((x + 1) * ms_per_px)) / kBinMs));
+        std::max(from + 1, static_cast<std::size_t>((t + ms_per_px) / kBinMs));
     const qreal h = std::min(1.0F, peaks_.MaxIn(from, to) * scale) * mid;
     if (h >= 0.5) lines.emplace_back(x + 0.5, mid - h, x + 0.5, mid + h);
   }

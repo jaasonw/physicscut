@@ -51,18 +51,6 @@ std::string Seconds(Ms ms) {
   return std::format("{}.{:03}", ms / 1000, ms % 1000);
 }
 
-std::vector<Range> MergeTouching(const std::vector<Range>& clips) {
-  std::vector<Range> out;
-  for (const Range& r : clips) {
-    if (!out.empty() && out.back().end == r.start) {
-      out.back().end = r.end;
-    } else {
-      out.push_back(r);
-    }
-  }
-  return out;
-}
-
 std::vector<Ms> ParseKeyframes(std::string_view csv) {
   std::vector<Ms> out;
   while (!csv.empty()) {
@@ -128,21 +116,20 @@ std::string ClipOutputPath(std::string_view output, std::size_t index,
   return std::format("{}-clip-{:0{}}{}", stem, index + 1, width, ext);
 }
 
-std::string ConcatScript(std::string_view source,
-                         const std::vector<Range>& clips) {
-  // concat quoting: close the quote, escape ', reopen.
-  std::string quoted;
-  for (const char c : source) {
-    if (c == '\'') {
-      quoted += "'\\''";
-    } else {
-      quoted += c;
-    }
-  }
+std::string ConcatScript(const std::vector<Segment>& segments) {
   std::string out = "ffconcat version 1.0\n";
-  for (const Range& r : clips) {
+  for (const Segment& seg : segments) {
+    // concat quoting: close the quote, escape ', reopen.
+    std::string quoted;
+    for (const char c : seg.file) {
+      if (c == '\'') {
+        quoted += "'\\''";
+      } else {
+        quoted += c;
+      }
+    }
     out += std::format("file '{}'\ninpoint {}\noutpoint {}\n", quoted,
-                       Seconds(r.start), Seconds(r.end));
+                       Seconds(seg.range.start), Seconds(seg.range.end));
   }
   return out;
 }
@@ -297,27 +284,55 @@ std::vector<std::string> EncoderProbeArgs(std::string_view encoder) {
   return args;
 }
 
-std::vector<std::string> ReencodeArgs(
-    std::string_view source, const std::vector<Range>& clips, int audio_tracks,
-    std::string_view encoder, std::string_view output, const Subtitles& subs,
-    int audio_track, int rotation, int scale_height, int quality_step) {
+std::vector<std::string> ReencodeArgs(const std::vector<Segment>& segments,
+                                      std::string_view encoder,
+                                      std::string_view output,
+                                      const Subtitles& subs, int audio_track,
+                                      int rotation, int scale_height,
+                                      int quality_step, Frame fit) {
   auto args = Head();
-  const std::vector<int> tracks = SelectedTracks(audio_tracks, audio_track);
-  const auto out_audio = static_cast<int>(tracks.size());
-
-  std::string graph;
-  for (std::size_t i = 0; i < clips.size(); ++i) {
-    const Range& r = clips[i];
-    args.insert(args.end(),
-                {"-ss", Seconds(r.start), "-t", Seconds(r.end - r.start), "-i",
-                 std::string(source)});
-    graph += std::format("[{}:v:0]", i);
-    for (const int a : tracks) graph += std::format("[{}:a:{}]", i, a);
+  int most_tracks = 0;
+  for (const Segment& seg : segments) {
+    most_tracks = std::max(most_tracks, seg.audio_tracks);
   }
+  const std::vector<int> tracks = SelectedTracks(most_tracks, audio_track);
+  const auto out_audio = static_cast<int>(tracks.size());
+  const bool letterbox = fit.width > 0 && fit.height > 0;
+
+  std::string fits;   // per-clip letterboxing, ahead of the concat
+  std::string graph;  // concat inputs
+  std::vector<std::string> silence;
+  auto next_input = segments.size();
+  for (std::size_t i = 0; i < segments.size(); ++i) {
+    const Range& r = segments[i].range;
+    const std::string length = Seconds(r.end - r.start);
+    args.insert(args.end(), {"-ss", Seconds(r.start), "-t", length, "-i",
+                             segments[i].file});
+    if (letterbox) {
+      fits += std::format(
+          "[{0}:v:0]scale={1}:{2}:force_original_aspect_ratio=decrease,"
+          "pad={1}:{2}:-1:-1,setsar=1[f{0}];",
+          i, fit.width, fit.height);
+      graph += std::format("[f{}]", i);
+    } else {
+      graph += std::format("[{}:v:0]", i);
+    }
+    for (const int a : tracks) {
+      if (a < segments[i].audio_tracks) {
+        graph += std::format("[{}:a:{}]", i, a);
+      } else {
+        silence.insert(silence.end(), {"-f", "lavfi", "-t", length, "-i",
+                                       "anullsrc=r=48000:cl=stereo"});
+        graph += std::format("[{}:a]", next_input++);
+      }
+    }
+  }
+  args.insert(args.end(), silence.begin(), silence.end());
   const std::string vfilter = VideoFilter(rotation, scale_height, subs.burn);
   const bool post_v = !vfilter.empty();
-  graph += std::format("concat=n={}:v=1:a={}{}", clips.size(), out_audio,
-                       post_v ? "[cv]" : "[v]");
+  graph = fits + graph +
+          std::format("concat=n={}:v=1:a={}{}", segments.size(), out_audio,
+                      post_v ? "[cv]" : "[v]");
   for (int a = 0; a < out_audio; ++a) graph += std::format("[a{}]", a);
   if (post_v) graph += std::format(";[cv]{}[v]", vfilter);
   if (!subs.soft.empty()) args.insert(args.end(), {"-i", subs.soft});
@@ -326,7 +341,7 @@ std::vector<std::string> ReencodeArgs(
     args.insert(args.end(), {"-map", std::format("[a{}]", a)});
   }
   if (!subs.soft.empty()) {
-    args.insert(args.end(), {"-map", std::format("{}:s", clips.size()), "-c:s",
+    args.insert(args.end(), {"-map", std::format("{}:s", next_input), "-c:s",
                              SubtitleCodec(output)});
   }
   AppendEncoderArgs(args, encoder, quality_step);

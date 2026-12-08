@@ -16,6 +16,8 @@ Rectangle {
     signal redo()
     signal toggleHelp()
     signal openFile()
+    signal addFile()
+    property bool canAdd: false
     signal exportFile()
 
     implicitHeight: 44
@@ -95,6 +97,7 @@ Rectangle {
                 Layout.leftMargin: 6
                 Layout.rightMargin: 6
             }
+            Btn { text: "Add video"; visible: bar.canAdd; onClicked: bar.addFile() }
             Btn { text: "Open"; onClicked: bar.openFile() }
             Btn { primary: true; text: "Export"; enabled: bar.canExport; onClicked: bar.exportFile() }
         }

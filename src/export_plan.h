@@ -16,8 +16,12 @@ namespace physicscut {
 // Seconds with millisecond precision, as ffmpeg expects.
 std::string Seconds(Ms ms);
 
-// Touching clips export as one; splitting them gains nothing.
-std::vector<Range> MergeTouching(const std::vector<Range>& clips);
+// One clip of an export: `range` of `file`, which has `audio_tracks` tracks.
+struct Segment {
+  std::string file;
+  Range range;
+  int audio_tracks = 0;
+};
 
 // `ffprobe -show_entries packet=pts_time,flags -of csv=p=0` lines -> sorted
 // keyframe times.
@@ -38,9 +42,9 @@ Ms StepKeyframe(const std::vector<Ms>& keyframes, Ms pos, int direction);
 std::string ClipOutputPath(std::string_view output, std::size_t index,
                            std::size_t count);
 
-// concat demuxer script cutting `source` to `clips` in one pass.
-std::string ConcatScript(std::string_view source,
-                         const std::vector<Range>& clips);
+// concat demuxer script cutting and joining `segments` in one pass. Only
+// valid when every file has the same streams and codecs.
+std::string ConcatScript(const std::vector<Segment>& segments);
 
 // Subtitle codec the output container accepts: mov_text, srt or webvtt.
 std::string SubtitleCodec(std::string_view output);
@@ -117,14 +121,24 @@ std::vector<Encoder> ParseEncoders(std::string_view ffmpeg_output);
 // 1-frame null-encode arguments to verify a hardware encoder works at runtime.
 std::vector<std::string> EncoderProbeArgs(std::string_view encoder);
 
+// Frame size every clip is letterboxed into, for clips from videos of other
+// shapes. 0 x 0 leaves frames as they are.
+struct Frame {
+  int width = 0;
+  int height = 0;
+};
+
 // Frame-exact cut: one seeked input per clip, joined by the concat filter.
-// scale_height caps the shorter side (0 = original). quality_step: 0 high,
-// 1 medium (+step), 2 low (+2*step).
-std::vector<std::string> ReencodeArgs(
-    std::string_view source, const std::vector<Range>& clips, int audio_tracks,
-    std::string_view encoder, std::string_view output,
-    const Subtitles& subs = {}, int audio_track = kAudioAll, int rotation = 0,
-    int scale_height = 0, int quality_step = 0);
+// Output audio tracks follow the segment with the most; a segment short of a
+// track plays silence there. scale_height caps the shorter side (0 =
+// original). quality_step: 0 high, 1 medium (+step), 2 low (+2*step).
+std::vector<std::string> ReencodeArgs(const std::vector<Segment>& segments,
+                                      std::string_view encoder,
+                                      std::string_view output,
+                                      const Subtitles& subs = {},
+                                      int audio_track = kAudioAll,
+                                      int rotation = 0, int scale_height = 0,
+                                      int quality_step = 0, Frame fit = {});
 
 // `-progress pipe:1` line -> output time reached, if the line carries one.
 std::optional<Ms> ParseProgress(std::string_view line);
