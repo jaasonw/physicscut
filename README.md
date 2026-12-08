@@ -89,20 +89,27 @@ The default `release` preset builds a portable `physicscut.exe` with Qt6 linked 
      mingw-w64-clang-x86_64-llama.cpp
    ```
 
-3. Build (also stages the speech-to-text DLLs and `ffmpeg.exe`/`ffprobe.exe` beside `physicscut.exe`):
+3. Recommended: MSYS2's static Qt plays video through Media Foundation, which cannot preview AV1. Build a copy with the FFmpeg backend (decode-only LGPL FFmpeg, about 15 minutes, needs `mingw-w64-clang-x86_64-nasm` and `mingw-w64-clang-x86_64-dav1d`), then pass it to the first configure:
+
+   ```bash
+   bash scripts/build-static-qt-ffmpeg.sh X:/physicscut
+   cmake --preset release -DPHYSICSCUT_QT_DIR=X:/physicscut/qt6-static
+   ```
+
+4. Build (also stages the speech-to-text DLLs and `ffmpeg.exe`/`ffprobe.exe` beside `physicscut.exe`):
 
    ```bash
    cmake --preset release
    cmake --build --preset release --target physicscut
    ```
 
-4. Optional: download the speaker detection runtime:
+5. Optional: download the speaker detection runtime:
 
    ```bash
    bash scripts/fetch-transcribe.sh
    ```
 
-5. Run directly without extra `PATH` setup:
+6. Run directly without extra `PATH` setup:
 
    ```powershell
    .\build\Windows-release\physicscut.exe path\to\video.mp4

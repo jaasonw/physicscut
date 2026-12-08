@@ -14,6 +14,14 @@ if(WIN32 AND NOT CMAKE_PREFIX_PATH AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug"
   list(PREPEND CMAKE_PREFIX_PATH "C:/msys64/clang64/qt6-static" "C:/msys64/clang64")
 endif()
 
+# MSYS2's static Qt plays video through Media Foundation only, which fails on
+# AV1. scripts/build-static-qt-ffmpeg.sh builds a copy with the FFmpeg backend.
+set(PHYSICSCUT_QT_DIR "$ENV{PHYSICSCUT_QT_DIR}" CACHE PATH
+  "Static Qt with the FFmpeg media backend, used instead of MSYS2 qt6-static")
+if(PHYSICSCUT_QT_DIR)
+  list(TRANSFORM CMAKE_PREFIX_PATH REPLACE "^.*/qt6-static$" "${PHYSICSCUT_QT_DIR}")
+endif()
+
 # Prefer static archives (.a) over import libs (.dll.a) when building against
 # static Qt so zlib/png/freetype/harfbuzz/pcre2/b2/brotli link into the exe.
 if(WIN32 AND "${CMAKE_PREFIX_PATH}" MATCHES "qt6-static")
@@ -37,6 +45,10 @@ target_compile_options(physicscut_flags INTERFACE
   -ftrivial-auto-var-init=pattern
   # Trap mode needs no sanitizer runtime, which mingw clang lacks.
   $<$<CONFIG:Debug>:-fsanitize=undefined -fsanitize-trap=undefined>)
+# Static deps (FFmpeg) carry DWARF; a shipped exe doesn't need it.
+if(NOT APPLE)
+  target_link_options(physicscut_flags INTERFACE $<$<CONFIG:Release>:-s>)
+endif()
 if(APPLE)
   target_compile_definitions(physicscut_flags INTERFACE
     _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST)
@@ -110,18 +122,26 @@ if(PHYSICSCUT_QT_TYPE STREQUAL "STATIC_LIBRARY")
                       glib-2.0 intl iconv pcre2-8 graphite2)
         find_library(_hb_lib_${_hb_dep} NAMES lib${_hb_dep}.a ${_hb_dep})
         if(_hb_lib_${_hb_dep})
-          list(APPEND PHYSICSCUT_STATIC_QML_PLUGINS ${_hb_lib_${_hb_dep}})
+          list(APPEND _hb_deps ${_hb_lib_${_hb_dep}})
         endif()
       endforeach()
-      list(APPEND PHYSICSCUT_STATIC_QML_PLUGINS usp10 rpcrt4 shlwapi)
+      # On the target, not the app, so every test that pulls harfbuzz links.
+      set_property(TARGET harfbuzz::harfbuzz APPEND PROPERTY
+        INTERFACE_LINK_LIBRARIES ${_hb_deps} usp10 rpcrt4 shlwapi)
     endif()
   endif()
   target_link_libraries(physicscut PRIVATE ${PHYSICSCUT_STATIC_QML_PLUGINS})
+  if(TARGET Qt6::QFFmpegMediaPlugin)
+    set(PHYSICSCUT_MEDIA_PLUGINS EXCLUDE Qt6::QWindowsMediaPlugin)
+  else()
+    message(WARNING "Static Qt has no FFmpeg media backend: AV1 will not "
+      "play in the preview. See scripts/build-static-qt-ffmpeg.sh.")
+  endif()
   # Use native Windows Schannel TLS (no OpenSSL DLLs) and skip unused image
   # format plugins (jpeg/tiff/webp).
   qt_import_plugins(physicscut
     EXCLUDE_BY_TYPE imageformats tls
-    INCLUDE Qt6::QSchannelBackendPlugin)
+    INCLUDE Qt6::QSchannelBackendPlugin ${PHYSICSCUT_MEDIA_PLUGINS})
 endif()
 
 if(WIN32 AND PHYSICSCUT_PORTABLE)
@@ -184,3 +204,10 @@ set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # minutes over SMB. Qt is shared and Q_IMPORT_QML_PLUGIN pulls in our module.
 set_target_properties(physicscut export_test remote_stt_test transcribe_test ui_test PROPERTIES
   QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+if(PHYSICSCUT_QT_TYPE STREQUAL "STATIC_LIBRARY")
+  # Same plugin trim as the app; static libtiff's own deps aren't linked.
+  foreach(_t export_test remote_stt_test transcribe_test)
+    qt_import_plugins(${_t} EXCLUDE_BY_TYPE imageformats tls
+      INCLUDE Qt6::QSchannelBackendPlugin)
+  endforeach()
+endif()
