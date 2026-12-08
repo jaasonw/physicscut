@@ -75,7 +75,7 @@ struct Encoder {
   EncoderKind kind;
   // High-preset quality: x264 CRF, NVENC CQ, or VideoToolbox -q:v (1..100).
   int quality;
-  // Delta per quality step (Medium = +step, Small = +2*step).
+  // Delta per quality step (Medium = +step, Low = +2*step).
   int step;
 };
 inline constexpr std::array kEncoders{
@@ -119,7 +119,7 @@ std::vector<std::string> EncoderProbeArgs(std::string_view encoder);
 
 // Frame-exact cut: one seeked input per clip, joined by the concat filter.
 // scale_height caps the shorter side (0 = original). quality_step: 0 high,
-// 1 medium (+5 CRF/CQ), 2 small (+10 CRF/CQ).
+// 1 medium (+step), 2 low (+2*step).
 std::vector<std::string> ReencodeArgs(
     std::string_view source, const std::vector<Range>& clips, int audio_tracks,
     std::string_view encoder, std::string_view output,

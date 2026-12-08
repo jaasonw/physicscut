@@ -59,7 +59,7 @@ class Exporter : public QObject {
                                                 int direction) const;
   // options: lossless, encoder, audioTracks, audioTrack (-2 none, -1 all,
   // >= 0 single), rotation (0/90/180/270), scaleHeight (0 original),
-  // quality (0 high, 1 medium, 2 small), separate (one file per clip),
+  // quality (0 high, 1 medium, 2 low), separate (one file per clip),
   // overwrite (replace source safely), and caption outputs soft, burn,
   // srt, vtt, names.
   Q_INVOKABLE bool start(const QUrl& source, const QUrl& output,

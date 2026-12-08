@@ -243,7 +243,7 @@ Popup {
                 enabled: !dlg.lossless
                 opacity: enabled ? 1 : 0.45
                 Repeater {
-                    model: [{ label: "High", step: 0 }, { label: "Medium", step: 1 }, { label: "Small", step: 2 }]
+                    model: [{ label: "High", step: 0 }, { label: "Medium", step: 1 }, { label: "Low", step: 2 }]
                     delegate: Btn {
                         required property var modelData
                         text: modelData.label
