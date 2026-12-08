@@ -9,12 +9,15 @@
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
+#include <atomic>
 #include <deque>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include "caption_list.h"
 #include "edit.h"
+#include "export_plan.h"
 #include "timeline.h"
 
 // Runs ffprobe for keyframes and ffmpeg for the cut, both async.
@@ -26,10 +29,16 @@ class Exporter : public QObject {
   Q_PROPERTY(QString error READ error NOTIFY stateChanged)
   Q_PROPERTY(bool keyframesReady READ keyframesReady NOTIFY stateChanged)
   Q_PROPERTY(QVariantList keyframes READ keyframes NOTIFY stateChanged)
-  Q_PROPERTY(QVariantList encoders READ encoders CONSTANT)
+  Q_PROPERTY(QVariantList encoders READ encoders NOTIFY encodersChanged)
+  Q_PROPERTY(bool encodersReady READ encodersReady NOTIFY encodersChanged)
 
  public:
   explicit Exporter(QObject* parent = nullptr);
+  Exporter(const Exporter&) = delete;
+  Exporter& operator=(const Exporter&) = delete;
+  Exporter(Exporter&&) = delete;
+  Exporter& operator=(Exporter&&) = delete;
+  ~Exporter() override;
 
   [[nodiscard]] bool busy() const {
     return run_.state() != QProcess::NotRunning || !jobs_.empty() || replacing_;
@@ -38,7 +47,8 @@ class Exporter : public QObject {
   [[nodiscard]] QString error() const { return error_; }
   [[nodiscard]] bool keyframesReady() const { return probed_; }
   [[nodiscard]] QVariantList keyframes() const;
-  [[nodiscard]] static QVariantList encoders();
+  [[nodiscard]] QVariantList encoders() const;
+  [[nodiscard]] bool encodersReady() const { return encoders_ready_; }
 
   // Reads keyframe times of `source` in the background.
   Q_INVOKABLE void probe(const QUrl& source);
@@ -60,6 +70,7 @@ class Exporter : public QObject {
  signals:
   void stateChanged();
   void progressChanged();
+  void encodersChanged();
   void aboutToOverwrite();
   void finished(bool ok, const QUrl& output);
 
@@ -114,4 +125,9 @@ class Exporter : public QObject {
   double progress_ = 0;
   bool canceled_ = false;
   bool probed_ = false;
+  std::vector<physicscut::Encoder> encoders_;
+  bool encoders_ready_ = false;
+  std::atomic<bool> cancel_encoder_probe_ = false;
+  // Last member: joins before this object's state is destroyed.
+  std::jthread encoder_probe_;
 };

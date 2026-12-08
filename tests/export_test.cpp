@@ -96,6 +96,32 @@ class ExportTest : public QObject {
              qPrintable(QString::number(p.seconds)));
   }
 
+  void detectsWorkingEncoders() {
+    Exporter e;
+    QTRY_VERIFY_WITH_TIMEOUT(e.encodersReady(), 15'000);
+    const QVariantList list = e.encoders();
+    QVERIFY(!list.isEmpty());
+    QStringList names;
+    for (const QVariant& item : list) {
+      names.append(item.toMap()["name"].toString());
+    }
+    QVERIFY(names.contains("libx264"));
+#ifdef __APPLE__
+    QVERIFY(!names.contains("h264_nvenc"));
+    QVERIFY(!names.contains("hevc_nvenc"));
+    QVERIFY(!names.contains("av1_nvenc"));
+    if (names.contains("h264_videotoolbox")) {
+      Cut();
+      QVERIFY(Run(e, "vt.mp4",
+                  {{"lossless", false}, {"encoder", "h264_videotoolbox"}}));
+      const Probe p = ProbeFile(dir_.filePath("vt.mp4"));
+      QCOMPARE(p.streams, 3);
+      QVERIFY2(qAbs(p.seconds - 5.5) < 0.2,
+               qPrintable(QString::number(p.seconds)));
+    }
+#endif
+  }
+
   void reencode() {
     Cut();
     Exporter e;

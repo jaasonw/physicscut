@@ -87,7 +87,7 @@ Popup {
         property alias srt: srtBox.checked
         property alias vtt: vttBox.checked
         property alias names: namesBox.checked
-        property alias encoder: encoderBox.currentIndex
+        property string encoder: ""
         property alias quality: dlg.quality
         property alias format: dlg.format
     }
@@ -262,6 +262,16 @@ Popup {
                 model: exporter.encoders
                 textRole: "label"
                 valueRole: "name"
+                function sync() {
+                    const i = exporter.encoders.findIndex(e => e.name === prefs.encoder);
+                    currentIndex = i >= 0 ? i : 0;
+                }
+                onActivated: prefs.encoder = String(currentValue ?? "")
+                Component.onCompleted: sync()
+                Connections {
+                    target: exporter
+                    function onEncodersChanged() { encoderBox.sync(); }
+                }
             }
         }
 

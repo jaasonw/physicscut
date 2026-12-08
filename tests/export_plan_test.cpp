@@ -81,6 +81,20 @@ void Reencode() {
   CHECK(at("[a1]") != a.end());
   CHECK(*(at("-c:v") + 1) == "hevc_nvenc");
   CHECK(*(at("-cq") + 1) == "26");
+  CHECK(at("-tag:v") != a.end() && *(at("-tag:v") + 1) == "hvc1");
+
+  const Args vt = physicscut::ReencodeArgs(
+      "in.mp4", {{0, 1'000}}, 0, "hevc_videotoolbox", "o.mp4", {}, -1, 0, 0, 1);
+  const auto vt_at = [&](std::string_view v) {
+    return std::ranges::find(vt, v);
+  };
+  CHECK(*(vt_at("-c:v") + 1) == "hevc_videotoolbox");
+  CHECK(*(vt_at("-q:v") + 1) == "60");
+  CHECK(vt_at("-tag:v") != vt.end() && *(vt_at("-tag:v") + 1) == "hvc1");
+
+  const Args vt_mkv = physicscut::ReencodeArgs("in.mp4", {{0, 1'000}}, 0,
+                                               "hevc_videotoolbox", "o.mkv");
+  CHECK(std::ranges::find(vt_mkv, "-tag:v") == vt_mkv.end());
 
   const Args silent =
       physicscut::ReencodeArgs("in.mp4", {{0, 1'000}}, 0, "libx264", "o.mp4");
@@ -140,6 +154,27 @@ void Subtitles() {
   CHECK(*(at(re, "-c:s") + 1) == "mov_text");
 }
 
+void Encoders() {
+  const auto list = physicscut::ParseEncoders(
+      "Encoders:\n"
+      " V..... = Video\n"
+      " ------\n"
+      " V....D libx264              H.264\n"
+      " V....D hevc_videotoolbox    HEVC\n"
+      " A....D aac                  AAC\n"
+      " V....D h264_videotoolbox    H.264\n");
+  CHECK(list.size() == 3);
+  CHECK(list[0].name == "libx264");
+  CHECK(list[1].name == "h264_videotoolbox");
+  CHECK(list[2].name == "hevc_videotoolbox");
+  CHECK(physicscut::ParseEncoders("").empty());
+
+  const Args probe = physicscut::EncoderProbeArgs("h264_videotoolbox");
+  CHECK(*(std::ranges::find(probe, "-c:v") + 1) == "h264_videotoolbox");
+  CHECK(*(std::ranges::find(probe, "-q:v") + 1) == "75");
+  CHECK(probe.back() == "-");
+}
+
 void Progress() {
   CHECK(physicscut::ParseProgress("out_time_us=1234567") == 1'234);
   CHECK(!physicscut::ParseProgress("out_time_us=N/A"));
@@ -154,6 +189,7 @@ int main() {
   Concat();
   Reencode();
   Subtitles();
+  Encoders();
   Progress();
   return check::Finish("export_plan_test");
 }

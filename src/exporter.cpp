@@ -2,15 +2,19 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMetaObject>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QVariantMap>
 #include <algorithm>
+#include <mutex>
+#include <optional>
 
 #include "captions.h"
 #include "export_plan.h"
@@ -63,9 +67,136 @@ int ReadSourceRotation(const QString& ffprobe, const QString& src) {
   return rot;
 }
 
+// Process-wide cache keyed by ffmpeg path so GPU probes run once.
+struct EncoderCache {
+  std::mutex mu;
+  QString ffmpeg;
+  std::vector<physicscut::Encoder> encoders;
+  bool valid = false;
+};
+
+EncoderCache& SharedEncoderCache() {
+  static EncoderCache cache;
+  return cache;
+}
+
+bool WaitWithCancel(QProcess& p, const std::atomic<bool>& cancel,
+                    qint64 timeout_ms) {
+  QElapsedTimer timer;
+  timer.start();
+  while (p.state() != QProcess::NotRunning) {
+    if (cancel || timer.elapsed() >= timeout_ms) {
+      p.kill();
+      p.waitForFinished();
+      return false;
+    }
+    p.waitForFinished(50);
+  }
+  return true;
+}
+
+std::vector<physicscut::Encoder> FallbackEncoders() {
+  return {physicscut::kEncoders[0]};
+}
+
+bool WaitAll(const std::vector<std::unique_ptr<QProcess>>& procs,
+             const std::atomic<bool>& cancel, qint64 timeout_ms) {
+  QElapsedTimer timer;
+  timer.start();
+  while (true) {
+    const auto active = std::ranges::find_if(procs, [](const auto& p) {
+      return p->state() != QProcess::NotRunning;
+    });
+    if (active == procs.end()) return true;
+    if (cancel || timer.elapsed() >= timeout_ms) {
+      for (const auto& p : procs) {
+        if (p->state() != QProcess::NotRunning) {
+          p->kill();
+          p->waitForFinished();
+        }
+      }
+      return !cancel;
+    }
+    (*active)->waitForFinished(50);
+  }
+}
+
+std::optional<std::vector<physicscut::Encoder>> DetectEncoders(
+    const QString& ffmpeg, const std::atomic<bool>& cancel) {
+  if (ffmpeg.isEmpty()) return FallbackEncoders();
+
+  QProcess list;
+  list.start(ffmpeg, {"-hide_banner", "-encoders"});
+  if (!WaitWithCancel(list, cancel, 5'000)) {
+    return cancel ? std::nullopt : std::optional{FallbackEncoders()};
+  }
+  if (list.exitStatus() != QProcess::NormalExit || list.exitCode() != 0) {
+    return FallbackEncoders();
+  }
+  const auto candidates =
+      physicscut::ParseEncoders(list.readAllStandardOutput().toStdString());
+  if (candidates.empty()) return FallbackEncoders();
+
+  // Probe hardware candidates in parallel so total wait is max(probe), not sum.
+  std::vector<std::unique_ptr<QProcess>> probes;
+  for (const physicscut::Encoder& e : candidates) {
+    if (e.kind == physicscut::EncoderKind::kCpu) continue;
+    auto p = std::make_unique<QProcess>();
+    p->start(ffmpeg, ToQt(physicscut::EncoderProbeArgs(e.name)));
+    probes.push_back(std::move(p));
+  }
+  if (!WaitAll(probes, cancel, 5'000)) return std::nullopt;
+
+  std::vector<physicscut::Encoder> out;
+  std::size_t probe_i = 0;
+  for (const physicscut::Encoder& e : candidates) {
+    if (e.kind == physicscut::EncoderKind::kCpu) {
+      out.push_back(e);
+      continue;
+    }
+    const QProcess& p = *probes.at(probe_i++);
+    if (p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0) {
+      out.push_back(e);
+    }
+  }
+  if (out.empty()) out = FallbackEncoders();
+
+  auto& cache = SharedEncoderCache();
+  const std::scoped_lock lock(cache.mu);
+  cache.ffmpeg = ffmpeg;
+  cache.encoders = out;
+  cache.valid = true;
+  return out;
+}
+
 }  // namespace
 
 Exporter::Exporter(QObject* parent) : QObject(parent) {
+  const QString ffmpeg = Tool("ffmpeg");
+  {
+    auto& cache = SharedEncoderCache();
+    const std::scoped_lock lock(cache.mu);
+    if (cache.valid && cache.ffmpeg == ffmpeg) {
+      encoders_ = cache.encoders;
+      encoders_ready_ = true;
+    }
+  }
+  if (!encoders_ready_) {
+    encoders_ = {physicscut::kEncoders[0]};
+    encoder_probe_ = std::jthread([this, ffmpeg] {
+      auto detected = DetectEncoders(ffmpeg, cancel_encoder_probe_);
+      if (!detected || cancel_encoder_probe_) return;
+      QMetaObject::invokeMethod(
+          this,
+          [this, list = std::move(*detected)]() mutable {
+            encoders_ = std::move(list);
+            encoders_ready_ = true;
+            emit encodersChanged();
+          },
+          Qt::QueuedConnection);
+    });
+  }
+
   connect(&probe_, &QProcess::finished, this, [this](int code) {
     if (code == 0) {
       keyframes_ = physicscut::ParseKeyframes(
@@ -96,6 +227,8 @@ Exporter::Exporter(QObject* parent) : QObject(parent) {
           });
 }
 
+Exporter::~Exporter() { cancel_encoder_probe_ = true; }
+
 QVariantList Exporter::keyframes() const {
   QVariantList out;
   out.reserve(static_cast<qsizetype>(keyframes_.size()));
@@ -103,9 +236,9 @@ QVariantList Exporter::keyframes() const {
   return out;
 }
 
-QVariantList Exporter::encoders() {
+QVariantList Exporter::encoders() const {
   QVariantList out;
-  for (const physicscut::Encoder& e : physicscut::kEncoders) {
+  for (const physicscut::Encoder& e : encoders_) {
     out.append(QVariantMap{
         {"name", QString::fromUtf8(e.name.data(),
                                    static_cast<qsizetype>(e.name.size()))},

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -66,19 +67,55 @@ struct Subtitles {
   std::string burn;
 };
 
+enum class EncoderKind : std::uint8_t { kCpu, kNvenc, kVideoToolbox };
+
 struct Encoder {
   std::string_view name;
   std::string_view label;
-  // x264 CRF or NVENC CQ, tuned on 1080p60 game footage to stay visually
-  // lossless (SSIM >= 0.99) near the source bitrate.
-  std::string_view quality;
+  EncoderKind kind;
+  // High-preset quality: x264 CRF, NVENC CQ, or VideoToolbox -q:v (1..100).
+  int quality;
+  // Delta per quality step (Medium = +step, Small = +2*step).
+  int step;
 };
 inline constexpr std::array kEncoders{
-    Encoder{.name = "libx264", .label = "H.264 (CPU)", .quality = "18"},
-    Encoder{.name = "h264_nvenc", .label = "H.264 (NVIDIA)", .quality = "23"},
-    Encoder{.name = "hevc_nvenc", .label = "HEVC (NVIDIA)", .quality = "26"},
-    Encoder{.name = "av1_nvenc", .label = "AV1 (NVIDIA)", .quality = "30"},
+    Encoder{.name = "libx264",
+            .label = "H.264 (CPU)",
+            .kind = EncoderKind::kCpu,
+            .quality = 18,
+            .step = 5},
+    Encoder{.name = "h264_videotoolbox",
+            .label = "H.264 (Apple)",
+            .kind = EncoderKind::kVideoToolbox,
+            .quality = 75,
+            .step = -15},
+    Encoder{.name = "hevc_videotoolbox",
+            .label = "HEVC (Apple)",
+            .kind = EncoderKind::kVideoToolbox,
+            .quality = 75,
+            .step = -15},
+    Encoder{.name = "h264_nvenc",
+            .label = "H.264 (NVIDIA)",
+            .kind = EncoderKind::kNvenc,
+            .quality = 23,
+            .step = 5},
+    Encoder{.name = "hevc_nvenc",
+            .label = "HEVC (NVIDIA)",
+            .kind = EncoderKind::kNvenc,
+            .quality = 26,
+            .step = 5},
+    Encoder{.name = "av1_nvenc",
+            .label = "AV1 (NVIDIA)",
+            .kind = EncoderKind::kNvenc,
+            .quality = 30,
+            .step = 5},
 };
+
+// `ffmpeg -hide_banner -encoders` output -> matching entries from kEncoders.
+std::vector<Encoder> ParseEncoders(std::string_view ffmpeg_output);
+
+// 1-frame null-encode arguments to verify a hardware encoder works at runtime.
+std::vector<std::string> EncoderProbeArgs(std::string_view encoder);
 
 // Frame-exact cut: one seeked input per clip, joined by the concat filter.
 // scale_height caps the shorter side (0 = original). quality_step: 0 high,

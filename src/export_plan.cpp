@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 #include <format>
+#include <unordered_set>
 
 namespace physicscut {
 namespace {
@@ -13,13 +14,22 @@ std::vector<std::string> Head() {
   return {"-hide_banner", "-y", "-nostats", "-progress", "pipe:1"};
 }
 
-void Tail(std::vector<std::string>& args, std::string_view output) {
+std::string LowerExt(std::string_view output) {
   const auto dot = output.rfind('.');
   std::string ext(dot == std::string_view::npos ? "" : output.substr(dot + 1));
   std::ranges::transform(ext, ext.begin(), [](unsigned char c) {
     return static_cast<char>(std::tolower(c));
   });
-  if (ext != "mkv" && ext != "webm") {
+  return ext;
+}
+
+bool IsMp4Family(std::string_view output) {
+  const std::string ext = LowerExt(output);
+  return ext != "mkv" && ext != "webm";
+}
+
+void Tail(std::vector<std::string>& args, std::string_view output) {
+  if (IsMp4Family(output)) {
     args.insert(args.end(), {"-movflags", "+faststart"});
   }
   args.emplace_back(output);
@@ -217,15 +227,75 @@ std::string VideoFilter(int rotation, int scale_height, std::string_view burn) {
   return f;
 }
 
-std::string QualityValue(std::string_view encoder, int quality_step) {
+void AppendEncoderArgs(std::vector<std::string>& args, std::string_view encoder,
+                       int quality_step) {
   const auto* enc = std::ranges::find(kEncoders, encoder, &Encoder::name);
-  int base = 23;
-  if (enc != kEncoders.end()) ParseNumber(enc->quality, base);
-  const int step = std::clamp(quality_step, 0, 2);
-  return std::to_string(base + (step * 5));
+  const EncoderKind kind =
+      enc != kEncoders.end() ? enc->kind : EncoderKind::kNvenc;
+  const int base = enc != kEncoders.end() ? enc->quality : 23;
+  const int delta = enc != kEncoders.end() ? enc->step : 5;
+  const std::string quality =
+      std::to_string(base + (std::clamp(quality_step, 0, 2) * delta));
+
+  args.insert(args.end(), {"-c:v", std::string(encoder)});
+  switch (kind) {
+    case EncoderKind::kCpu:
+      args.insert(args.end(), {"-preset", "veryfast", "-crf", quality});
+      break;
+    case EncoderKind::kVideoToolbox:
+      args.insert(args.end(), {"-q:v", quality});
+      break;
+    case EncoderKind::kNvenc:
+      args.insert(args.end(),
+                  {"-preset", "p5", "-rc", "vbr", "-cq", quality, "-b:v", "0"});
+      break;
+  }
 }
 
 }  // namespace
+
+std::vector<Encoder> ParseEncoders(std::string_view ffmpeg_output) {
+  std::unordered_set<std::string_view> video;
+  while (!ffmpeg_output.empty()) {
+    const auto nl = ffmpeg_output.find('\n');
+    std::string_view line = ffmpeg_output.substr(0, nl);
+    ffmpeg_output = nl == std::string_view::npos ? std::string_view{}
+                                                 : ffmpeg_output.substr(nl + 1);
+    const auto first = line.find_first_not_of(' ');
+    if (first == std::string_view::npos || line[first] != 'V') continue;
+    const auto after_flags = line.find(' ', first);
+    // FFmpeg encoder flag columns are 6 chars (e.g. "V....D").
+    if (after_flags == std::string_view::npos || after_flags - first != 6) {
+      continue;
+    }
+    const auto name_start = line.find_first_not_of(' ', after_flags);
+    if (name_start == std::string_view::npos) continue;
+    const auto name_end = line.find_first_of(" \t\r", name_start);
+    video.insert(line.substr(name_start, name_end - name_start));
+  }
+  std::vector<Encoder> out;
+  for (const Encoder& e : kEncoders) {
+    if (video.contains(e.name)) out.push_back(e);
+  }
+  return out;
+}
+
+std::vector<std::string> EncoderProbeArgs(std::string_view encoder) {
+  std::vector<std::string> args = {
+      "-hide_banner",
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=black:s=256x256:r=1",
+      "-frames:v",
+      "1",
+  };
+  AppendEncoderArgs(args, encoder, 0);
+  args.insert(args.end(), {"-pix_fmt", "yuv420p", "-f", "null", "-"});
+  return args;
+}
 
 std::vector<std::string> ReencodeArgs(
     std::string_view source, const std::vector<Range>& clips, int audio_tracks,
@@ -259,13 +329,10 @@ std::vector<std::string> ReencodeArgs(
     args.insert(args.end(), {"-map", std::format("{}:s", clips.size()), "-c:s",
                              SubtitleCodec(output)});
   }
-  const std::string quality = QualityValue(encoder, quality_step);
-  args.insert(args.end(), {"-c:v", std::string(encoder)});
-  if (encoder == "libx264") {
-    args.insert(args.end(), {"-preset", "veryfast", "-crf", quality});
-  } else {
-    args.insert(args.end(),
-                {"-preset", "p5", "-rc", "vbr", "-cq", quality, "-b:v", "0"});
+  AppendEncoderArgs(args, encoder, quality_step);
+  if (encoder.starts_with("hevc_") && IsMp4Family(output)) {
+    // QuickTime and Apple players require the hvc1 tag for HEVC in MP4/MOV.
+    args.insert(args.end(), {"-tag:v", "hvc1"});
   }
   args.insert(args.end(), {"-pix_fmt", "yuv420p"});
   if (out_audio > 0) {
