@@ -33,7 +33,11 @@ ApplicationWindow {
     readonly property var playbackSpeeds: [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
     readonly property bool typing: activeFocusItem !== null
         && (activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit)
-    readonly property bool overlayOpen: helpVisible || exportDialog.opened
+    readonly property bool overlayOpen: helpVisible || exportDialog.opened || confirm.opened
+    // Something openAll or quitting would throw away.
+    readonly property bool dirty: loaded && (history.canUndo || history.canRedo
+        || transcriber.captions.count > 0 || timeline.sources.length > 1)
+    property bool quitConfirmed: false
     readonly property bool editing: loaded && !overlayOpen && !typing
 
     width: 1320
@@ -89,6 +93,25 @@ ApplicationWindow {
         player.pause();
     }
     function open(u) { openAll([u]); }
+    function askFirst(heading, message, action, go) {
+        if (!dirty) {
+            go();
+            return;
+        }
+        confirm.heading = heading;
+        confirm.message = message;
+        confirm.action = action;
+        confirm.go = go;
+        confirm.open();
+    }
+    function requestOpen(list) {
+        const urls = Array.from(list);
+        if (urls.length === 0) return;
+        askFirst("Replace the current edit?",
+                 "Opening a new video clears the timeline, captions and undo history. "
+                 + "To keep them, drop the video on the timeline to add it instead.",
+                 "Open", () => openAll(urls));
+    }
     function addVideos(list) {
         const urls = Array.from(list);
         if (!loaded && !player.opening) {
@@ -186,6 +209,16 @@ ApplicationWindow {
     }
 
     Component.onCompleted: openAll(initialFiles)
+    onClosing: close => {
+        if (quitConfirmed || !dirty) return;
+        close.accepted = false;
+        askFirst("Quit physicscut?",
+                 "The timeline, captions and undo history are not saved. Export first to keep your edit.",
+                 "Quit", () => {
+                     quitConfirmed = true;
+                     win.close();
+                 });
+    }
 
     MediaPlayer {
         id: player
@@ -297,7 +330,7 @@ ApplicationWindow {
         title: "Open video"
         fileMode: FileDialog.OpenFiles
         nameFilters: ["Video (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.ts)", "All files (*)"]
-        onAccepted: win.openAll(selectedFiles)
+        onAccepted: win.requestOpen(selectedFiles)
     }
     FileDialog {
         id: addDialog
@@ -550,8 +583,16 @@ ApplicationWindow {
                         onClicked: win.togglePlay()
                     }
                     DropArea {
+                        id: viewerDrop
                         anchors.fill: parent
-                        onDropped: drop => { if (drop.hasUrls) win.openAll(drop.urls); }
+                        keys: ["text/uri-list"]
+                        onDropped: drop => { if (drop.hasUrls) win.requestOpen(drop.urls); }
+                        DropHint {
+                            anchors.fill: parent
+                            visible: viewerDrop.containsDrag
+                            label: win.loaded ? "OPEN  ·  REPLACES TIMELINE" : "OPEN VIDEO"
+                            note: win.loaded ? "Drop on the timeline to add instead" : ""
+                        }
                     }
                 }
 
@@ -802,7 +843,9 @@ ApplicationWindow {
 
             // Videos dropped here join the edit instead of replacing it.
             DropArea {
+                id: timelineDrop
                 anchors.fill: parent
+                keys: ["text/uri-list"]
                 onDropped: drop => { if (drop.hasUrls) win.addVideos(drop.urls); }
             }
 
@@ -820,6 +863,109 @@ ApplicationWindow {
                 captions: transcriber.captions
                 keyframes: exportDialog.keyframes
                 onSeek: ms => win.seekTo(ms)
+            }
+            DropHint {
+                anchors.fill: parent
+                visible: timelineDrop.containsDrag
+                label: win.loaded ? "ADD TO TIMELINE" : "OPEN VIDEO"
+                note: win.loaded ? "Goes after the clip under the playhead" : ""
+            }
+        }
+    }
+
+    // Drag-over highlight naming what a drop on this zone does.
+    component DropHint: Rectangle {
+        id: hint
+        property string label
+        property string note
+        color: Theme.accentRow
+        border.width: 2
+        border.color: Theme.accent
+        radius: Theme.radius
+        Rectangle {
+            anchors.centerIn: parent
+            width: hintText.implicitWidth + 28
+            height: hintText.implicitHeight + 16
+            radius: Theme.radius
+            color: Theme.panel
+            Column {
+                id: hintText
+                anchors.centerIn: parent
+                spacing: 4
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: hint.label
+                    color: Theme.textBright
+                    font.family: Theme.mono
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 0.44
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: hint.note !== ""
+                    text: hint.note
+                    color: Theme.textDim
+                    font.family: Theme.sans
+                    font.pixelSize: 12
+                }
+            }
+        }
+    }
+
+    // Asks before an action that throws away the edit (see askFirst).
+    Popup {
+        id: confirm
+        objectName: "confirmDialog"
+        property string heading
+        property string message
+        property string action
+        property var go: null
+
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: 420
+        padding: 20
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle {
+            color: Theme.panel
+            radius: 8
+            border.color: Theme.divider
+        }
+        onClosed: go = null
+
+        contentItem: ColumnLayout {
+            spacing: 12
+            Text {
+                text: confirm.heading
+                color: Theme.text
+                font.family: Theme.sans
+                font.pixelSize: 15
+                font.weight: Font.DemiBold
+            }
+            Text {
+                Layout.fillWidth: true
+                text: confirm.message
+                wrapMode: Text.Wrap
+                color: Theme.textBody
+                font.family: Theme.sans
+                font.pixelSize: 13
+            }
+            RowLayout {
+                Layout.topMargin: 4
+                spacing: 8
+                Item { Layout.fillWidth: true }
+                Btn { kind: "ghost"; text: "Cancel"; onClicked: confirm.close() }
+                Btn {
+                    objectName: "confirmAction"
+                    primary: true
+                    text: confirm.action
+                    onClicked: {
+                        const go = confirm.go;
+                        confirm.close();
+                        if (go) go();
+                    }
+                }
             }
         }
     }

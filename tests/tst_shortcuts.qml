@@ -33,6 +33,26 @@ Item {
                 compare(app.helpVisible, false);
             }
 
+            function test_quitAsksOnlyWhenEdited() {
+                const tl = findChild(app, "timeline");
+                const history = findChild(app, "history");
+                const confirm = findChild(app, "confirmDialog");
+                tl.duration = 10000;
+                verify(!app.dirty);
+                verify(tl.split(5000));
+                verify(app.dirty);
+
+                app.close();
+                verify(app.visible);
+                tryCompare(confirm, "opened", true);
+                confirm.close();
+                tryCompare(confirm, "opened", false);
+                verify(app.visible);
+
+                history.clear();
+                tl.duration = 0;
+            }
+
             function test_playbackSpeedStepsAndClamps() {
                 compare(app.playbackSpeed, 1.0);
                 app.stepPlaybackSpeed(1);
