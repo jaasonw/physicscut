@@ -194,7 +194,7 @@ Item {
 
     // Filmstrip row.
     Rectangle {
-        id: track
+        id: filmRow
         y: bar.rulerH
         width: bar.width
         height: bar.waveH
@@ -216,7 +216,7 @@ Item {
                 readonly property int thumbKey: Thumbs.key(info.url)
                 x: bar.xOf(run.origin)
                 width: Math.max(0, bar.xOf(run.end) - x)
-                height: track.height
+                height: filmRow.height
                 clip: true
 
                 Item {
@@ -269,7 +269,7 @@ Item {
                         visible: source === runItem.run.source
                         x: bar.xOf(runItem.run.origin + start) - runItem.x
                         width: Math.max(1, bar.xOf(runItem.run.origin + end) - bar.xOf(runItem.run.origin + start))
-                        height: track.height
+                        height: filmRow.height
                         color: speaker > 0 ? Theme.speaker(on ? Theme.speakerRegionOn : Theme.speakerRegion, tone)
                                            : on ? "#14FFFFFF" : "#08FFFFFF"
                         Rectangle { width: 1; height: parent.height; color: region.edge }
@@ -283,7 +283,7 @@ Item {
                     width: bar.width
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: 2
-                    height: film.count > 0 ? Math.round(track.height * 0.55) : track.height - 4
+                    height: film.count > 0 ? Math.round(filmRow.height * 0.55) : filmRow.height - 4
                     source: runItem.info.url
                     track: bar.audioTrack
                     trackCount: runItem.info.audioTracks < 0 ? 1 : runItem.info.audioTracks
@@ -359,7 +359,7 @@ Item {
                 readonly property var cut: bar.cuts[index] ?? { start: 0, end: 0 }
                 x: bar.xOf(cut.start)
                 width: Math.max(1, bar.xOf(cut.end) - x)
-                height: track.height
+                height: filmRow.height
                 color: Theme.cutShade
             }
         }
@@ -374,7 +374,7 @@ Item {
                 readonly property bool lifted: area.moving === index
                 x: bar.xOf(span.start)
                 width: Math.max(1, bar.xOf(span.end) - x)
-                height: track.height
+                height: filmRow.height
                 opacity: lifted ? 0.35 : 1
                 readonly property bool whole: bar.clipCount === 1 && span.start === 0 && span.end === bar.timeline.duration
 
@@ -416,7 +416,7 @@ Item {
             visible: area.moving >= 0
             x: area.mouseX - area.grabX
             width: area.moving >= 0 ? bar.xOf(bar.clips[area.moving].end) - bar.xOf(bar.clips[area.moving].start) : 0
-            height: track.height
+            height: filmRow.height
             z: 4
             color: Theme.accentRow
             border.color: Theme.accent
@@ -428,7 +428,7 @@ Item {
             x: area.drop.x - 2
             z: 4
             width: 4
-            height: track.height
+            height: filmRow.height
             radius: 2
             color: Theme.textBright
         }
