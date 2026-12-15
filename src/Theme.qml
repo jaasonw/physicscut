@@ -43,6 +43,8 @@ QtObject {
     readonly property color tickMajor: "#5A5A5A"
     readonly property color tickMinor: "#4A4A4A"
     readonly property color cutShade: "#B3141414"
+    readonly property color handleRest: "#732C7BE5"   // rgba(44,123,229,0.45)
+    readonly property color handleGrip: "#99FFFFFF"   // rgba(255,255,255,0.60)
 
     readonly property color errorText: "#FF8A80"
     readonly property color errorBg: "#2A1215"
