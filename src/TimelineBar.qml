@@ -32,7 +32,32 @@ Item {
     readonly property real waveH: 72
     readonly property real laneH: captions !== null ? 30 : 0
     readonly property real handleW: 8
+    readonly property real captionHandleW: 6
+    readonly property var activeHandle: area.grab ?? hover.handle
     property int hovered: -1
+
+    component TrimHandle: Rectangle {
+        id: handle
+        property bool active: false
+        height: parent ? parent.height : 0
+        radius: 2
+        color: active ? Theme.accentHover : Theme.handleRest
+
+        Row {
+            anchors.centerIn: parent
+            spacing: 2
+            Rectangle {
+                width: 1
+                height: Math.min(20, Math.round(handle.height * 0.35))
+                color: handle.active ? Theme.textBright : Theme.handleGrip
+            }
+            Rectangle {
+                width: 1
+                height: Math.min(20, Math.round(handle.height * 0.35))
+                color: handle.active ? Theme.textBright : Theme.handleGrip
+            }
+        }
+    }
 
     // Counts feed the Repeaters, so a drag that rewrites the lists doesn't
     // rebuild every delegate (and reload every frame).
@@ -372,6 +397,8 @@ Item {
                 required property int index
                 readonly property var span: bar.clips[index] ?? { start: 0, end: 0 }
                 readonly property bool lifted: area.moving === index
+                readonly property bool showHandles: width >= 2 * bar.handleW
+                readonly property bool touchesPrev: index > 0 && span.start === (bar.clips[index - 1]?.end ?? -1)
                 x: bar.xOf(span.start)
                 width: Math.max(1, bar.xOf(span.end) - x)
                 height: filmRow.height
@@ -385,6 +412,28 @@ Item {
                     border.color: Theme.accent
                     border.width: 2
                     radius: 2
+                }
+                TrimHandle {
+                    objectName: "clipStartHandle"
+                    visible: clipItem.showHandles
+                    x: 0
+                    width: bar.handleW
+                    active: bar.activeHandle !== null && bar.activeHandle.i === clipItem.index && bar.activeHandle.start
+                }
+                TrimHandle {
+                    objectName: "clipEndHandle"
+                    visible: clipItem.showHandles
+                    x: clipItem.width - width
+                    width: bar.handleW
+                    active: bar.activeHandle !== null && bar.activeHandle.i === clipItem.index && !bar.activeHandle.start
+                }
+                // Separates side-by-side handles at a seam between touching clips.
+                Rectangle {
+                    visible: clipItem.touchesPrev && clipItem.showHandles
+                    x: 0
+                    width: 1
+                    height: parent.height
+                    color: Theme.void_
                 }
                 Rectangle {
                     visible: bar.hovered === clipItem.index && clipItem.width > 48 && bar.clipCount > 1 && area.moving < 0
@@ -488,6 +537,10 @@ Item {
                         readonly property real origin: laneRun.run.origin
                         readonly property bool on: bar.position >= origin + start && bar.position < origin + end
                         readonly property color ink: speaker > 0 ? Theme.speaker(Theme.speakerInk, speaker) : Theme.textDim
+                        readonly property bool showHandles: width >= 16
+                        readonly property int activeEdge: drag.pressed
+                            ? (drag.mode === 1 || drag.mode === 2 ? drag.mode : 0)
+                            : (drag.containsMouse ? drag.edgeAt(drag.mouseX) : 0)
                         visible: source === laneRun.run.source
                         x: bar.xOf(origin + start) - laneRun.x
                         width: Math.max(2, bar.xOf(origin + end) - bar.xOf(origin + start) - 2)
@@ -499,10 +552,24 @@ Item {
                         border.width: 1
                         clip: true
 
+                        TrimHandle {
+                            objectName: "captionStartHandle"
+                            visible: block.showHandles
+                            x: 0
+                            width: bar.captionHandleW
+                            active: block.activeEdge === 1
+                        }
+                        TrimHandle {
+                            objectName: "captionEndHandle"
+                            visible: block.showHandles
+                            x: block.width - width
+                            width: bar.captionHandleW
+                            active: block.activeEdge === 2
+                        }
                         Text {
                             anchors.fill: parent
-                            anchors.leftMargin: 6
-                            anchors.rightMargin: 4
+                            anchors.leftMargin: block.showHandles ? bar.captionHandleW + 2 : 6
+                            anchors.rightMargin: block.showHandles ? bar.captionHandleW + 2 : 4
                             visible: block.width > 18
                             text: block.text === "" ? "…" : block.text
                             elide: Text.ElideRight
@@ -529,7 +596,7 @@ Item {
                             // Tiny blocks only grow from the end, so they stay grabbable.
                             function edgeAt(x) {
                                 if (block.width < 16) return 2;
-                                return x <= 6 ? 1 : x >= block.width - 6 ? 2 : 0;
+                                return x <= bar.captionHandleW ? 1 : x >= block.width - bar.captionHandleW ? 2 : 0;
                             }
                             cursorShape: pressed && mode === 0 ? Qt.ClosedHandCursor
                                          : edgeAt(mouseX) !== 0 ? Qt.SizeHorCursor : Qt.OpenHandCursor
@@ -658,6 +725,8 @@ Item {
     HoverHandler {
         id: hover
         readonly property bool inTrack: point.position.y >= bar.rulerH && point.position.y < bar.rulerH + bar.waveH
+        readonly property var handle: hovered && inTrack && area.moving < 0 && !area.pressed
+            ? bar.handleAt(point.position.x) : null
         cursorShape: area.moving >= 0 ? Qt.ClosedHandCursor
                      : inTrack && bar.handleAt(point.position.x) ? Qt.SizeHorCursor : Qt.ArrowCursor
         onPointChanged: bar.hovered = hovered && inTrack ? bar.timeline.clipAt(bar.msAt(point.position.x)) : -1

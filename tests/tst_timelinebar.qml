@@ -200,5 +200,107 @@ Item {
             mouseDoubleClickSequence(bar, 500, 50);
             compare(tl.clips.length, 1);
         }
+
+        function findAll(item, name, out) {
+            out = out ?? [];
+            if (item.objectName === name) out.push(item);
+            for (let i = 0; i < item.children.length; i++)
+                findAll(item.children[i], name, out);
+            return out;
+        }
+
+        function test_clipHandlesVisibleHoverAndDrag() {
+            // Single whole-video clip still shows both trim handles at rest.
+            const starts = findAll(bar, "clipStartHandle");
+            const ends = findAll(bar, "clipEndHandle");
+            compare(starts.length, 1);
+            compare(ends.length, 1);
+            verify(starts[0].visible);
+            verify(ends[0].visible);
+            verify(!starts[0].active);
+            verify(!ends[0].active);
+
+            // Hovering the right edge lights up only the end handle.
+            mouseMove(bar, 996, 50);
+            verify(!starts[0].active);
+            verify(ends[0].active);
+
+            // Dragging keeps the grabbed edge bright, then dims on release.
+            mousePress(bar, 996, 50);
+            mouseMove(bar, 800, 50);
+            verify(ends[0].active);
+            verify(!starts[0].active);
+            mouseRelease(bar, 800, 50);
+            // Move away from the edge so hover clears.
+            mouseMove(bar, 400, 50);
+            verify(!ends[0].active);
+        }
+
+        function test_seamHandlesSideBySide() {
+            verify(tl.split(5000));
+            const starts = findAll(bar, "clipStartHandle");
+            const ends = findAll(bar, "clipEndHandle");
+            compare(starts.length, 2);
+            compare(ends.length, 2);
+            verify(ends[0].visible);
+            verify(starts[1].visible);
+
+            // Left half of seam activates clip 0 end; right half activates clip 1 start.
+            mouseMove(bar, 496, 50);
+            verify(ends[0].active);
+            verify(!starts[1].active);
+
+            mouseMove(bar, 504, 50);
+            verify(!ends[0].active);
+            verify(starts[1].active);
+        }
+
+        function test_narrowClipHidesHandlesButKeepsHitArea() {
+            // 100 ms on a 10000 ms / 1000 px bar = 10 px (< 2 * handleW = 16 px).
+            verify(tl.split(100));
+            const starts = findAll(bar, "clipStartHandle");
+            const ends = findAll(bar, "clipEndHandle");
+            verify(!starts[0].visible);
+            verify(!ends[0].visible);
+            verify(starts[1].visible);
+            verify(ends[1].visible);
+            // Hit area still resolves the narrow clip's edge.
+            const hit = bar.handleAt(2);
+            verify(hit !== null);
+            compare(hit.i, 0);
+            compare(hit.start, true);
+        }
+
+        function test_captionHandlesVisibleHoverDragAndNarrow() {
+            const laneY = 111;
+            mouseDoubleClickSequence(withLane, 200, laneY);  // 200..400 px
+            const starts = findAll(withLane, "captionStartHandle");
+            const ends = findAll(withLane, "captionEndHandle");
+            compare(starts.length, 1);
+            compare(ends.length, 1);
+            verify(starts[0].visible);
+            verify(ends[0].visible);
+            verify(!starts[0].active);
+            verify(!ends[0].active);
+
+            // Hovering end edge lights only end handle.
+            mouseMove(withLane, 396, laneY);
+            verify(!starts[0].active);
+            verify(ends[0].active);
+
+            // Dragging end edge keeps it bright.
+            mousePress(withLane, 396, laneY);
+            mouseMove(withLane, 450, laneY);
+            verify(ends[0].active);
+            mouseRelease(withLane, 450, laneY);
+            mouseMove(withLane, 300, laneY);
+            verify(!ends[0].active);
+
+            // Narrow caption (< 16 px) hides handles: 200 ms on a 20 s / 1000 px bar = 8 px.
+            tl.duration = 20000;
+            verify(tr.captions.retime(0, 2000, 2200, 20000, true));
+            verify(!starts[0].visible);
+            verify(!ends[0].visible);
+        }
     }
 }
