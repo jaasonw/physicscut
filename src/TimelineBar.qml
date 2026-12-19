@@ -9,7 +9,9 @@ import Physicscut
 // reorder; the waveform of audioTrack sits over the frames. Caption lane:
 // click to jump, drag edges or body to retime, double-click to add.
 // Ctrl+wheel zooms around the cursor, wheel scrolls, toggleZoom() flips
-// between the whole track and the last zoom.
+// between the whole track and the last zoom. With hideCuts the cut footage
+// drops out and the bar shows the edit as it plays: positions go through
+// dOf/tOf between track ms and display ms (the same thing when cuts show).
 Item {
     id: bar
 
@@ -21,8 +23,13 @@ Item {
     property var keyframes: ({})
     signal seek(real ms)
 
-    readonly property real duration: Math.max(1, timeline.duration)
-    // Visible window: viewMs from viewStart fill the width.
+    property bool hideCuts: true
+    // Display ms: track ms, or output ms when cuts are hidden.
+    // A trim holds the scale, which would otherwise shift under the pointer as
+    // the kept length changes.
+    property real heldDuration: 0
+    readonly property real duration: heldDuration > 0 ? heldDuration : Math.max(1, hideCuts ? timeline.keptDuration : timeline.duration)
+    // Visible window: viewMs display ms from viewStart fill the width.
     property real zoom: 1
     property real viewStart: 0
     property real lastZoom: 8
@@ -80,13 +87,53 @@ Item {
         }
         return out;
     }
-    readonly property int cutCount: cuts.length
+    readonly property int cutCount: hideCuts ? 0 : cuts.length
+    // Display start of each clip when cuts are hidden.
+    readonly property var dStarts: {
+        const out = [];
+        let d = 0;
+        for (const c of clips) {
+            out.push(d);
+            d += c.end - c.start;
+        }
+        return out;
+    }
+    // What the filmstrip draws: whole videos, or each clip on its own once
+    // the footage between them is hidden. first: a video starts here.
+    readonly property var segments: {
+        if (!hideCuts)
+            return runs.map((r, i) => ({ start: r.origin, end: r.end, origin: r.origin, source: r.source, first: true }));
+        return clips.map((c, i) => ({ start: c.start, end: c.end, origin: c.start - c.in, source: c.source,
+                                      first: i === 0 || c.source !== clips[i - 1].source || c.in < clips[i - 1].out }));
+    }
+    readonly property int segmentCount: segments.length
+    readonly property real pxPerMs: width / viewMs
 
     implicitHeight: rulerH + waveH + (laneH > 0 ? laneH + 6 : 0)
 
-    function xOf(ms) { return (ms - viewStart) / viewMs * width; }
-    function msAt(x) { return Math.round(Math.min(Math.max(0, viewStart + x / width * viewMs), timeline.duration)); }
-    function clampStart(ms) { return Math.min(Math.max(0, ms), duration - viewMs); }
+    // Track ms to display ms; a time inside hidden footage lands on the edge
+    // of the next kept clip.
+    function dOf(t) {
+        if (!hideCuts) return t;
+        for (let i = 0; i < clips.length; i++) {
+            if (t < clips[i].start) return dStarts[i];
+            if (t <= clips[i].end) return dStarts[i] + t - clips[i].start;
+        }
+        return timeline.keptDuration;
+    }
+    // Display ms to track ms; a shared edge belongs to the later clip.
+    function tOf(d) {
+        if (!hideCuts) return d;
+        for (let i = 0; i < clips.length; i++) {
+            if (d < dStarts[i] + clips[i].end - clips[i].start) return clips[i].start + Math.max(0, d - dStarts[i]);
+        }
+        return clips.length > 0 ? clips[clips.length - 1].end : 0;
+    }
+    function xOf(ms) { return (dOf(ms) - viewStart) * pxPerMs; }
+    function msAt(x) { return Math.round(Math.min(Math.max(0, tOf(viewStart + x / pxPerMs)), timeline.duration)); }
+    // From duration and zoom, not viewMs or maxZoom: change handlers can run
+    // before those bindings catch up.
+    function clampStart(ms) { return Math.min(Math.max(0, ms), duration - duration / zoom); }
     function source(i) { return timeline.sources[i] ?? { url: "", duration: 0, audioTracks: -1 }; }
     // Keeps the time under x in place.
     function zoomAt(z, x) {
@@ -100,18 +147,27 @@ Item {
             zoom = 1;
             viewStart = 0;
         } else {
-            zoom = Math.min(lastZoom, maxZoom);
-            viewStart = clampStart(position - viewMs / 2);
+            zoomTo(lastZoom);
         }
     }
+    // Zooms around the playhead; zoom 1 fits the whole edit.
+    function zoomTo(z) {
+        zoom = Math.min(Math.max(1, z), maxZoom);
+        viewStart = clampStart(dOf(position) - viewMs / 2);
+    }
+    onHideCutsChanged: {
+        zoom = Math.min(zoom, Math.max(1, duration / 1000));
+        viewStart = clampStart(dOf(position) - duration / zoom / 2);
+    }
     onDurationChanged: {
-        zoom = Math.min(zoom, maxZoom);
+        zoom = Math.min(zoom, Math.max(1, duration / 1000));
         viewStart = clampStart(viewStart);
     }
     // Page along when the playhead leaves the view.
     onPositionChanged: {
-        if (position < viewStart || position > viewStart + viewMs)
-            viewStart = clampStart(position - viewMs * 0.1);
+        const d = dOf(position);
+        if (d < viewStart || d > viewStart + viewMs)
+            viewStart = clampStart(d - viewMs * 0.1);
     }
     function clock(ms) {
         const s = Math.round(ms / 1000);
@@ -157,12 +213,16 @@ Item {
         return null;
     }
 
-    // Seam where two clips of one video touch, within a few px of x.
+    // Track time that fillGap joins or restores at the edge between two
+    // clips of one video near x: their seam, or with cuts hidden the start of
+    // the footage cut between them. -1 when there is none.
     function seamAt(x) {
         for (let i = 1; i < clips.length; i++) {
-            if (clips[i].start === clips[i - 1].end && clips[i].source === clips[i - 1].source
-                    && Math.abs(xOf(clips[i].start) - x) <= 6)
-                return clips[i].start;
+            const a = clips[i - 1], b = clips[i];
+            if (a.source !== b.source || b.in < a.out) continue;
+            const touching = b.start === a.end;
+            if (!touching && !hideCuts) continue;
+            if (Math.abs(xOf(b.start) - x) <= 6) return touching ? b.start : a.end;
         }
         return -1;
     }
@@ -228,43 +288,48 @@ Item {
         color: Theme.waveBg
         clip: true
 
-        // Each video run: its frames, a shade, its caption spans, waveform
-        // and keyframe ticks, all placed by source time from the run's origin.
+        // Each segment (a whole video, or one clip with cuts hidden): its
+        // frames, a shade, caption spans, waveform and keyframe ticks, placed
+        // by source time. Track ms u sits at (u - seg.start) * pxPerMs.
         Repeater {
-            model: bar.runCount
+            model: bar.segmentCount
             delegate: Item {
-                id: runItem
+                id: segItem
                 required property int index
                 // Briefly past the end while the count changes.
-                readonly property var run: bar.runs[index] ?? { source: 0, origin: 0, end: 0 }
-                readonly property var info: bar.source(run.source)
+                readonly property var seg: bar.segments[index] ?? { start: 0, end: 0, origin: 0, source: 0, first: false }
+                readonly property var info: bar.source(seg.source)
                 readonly property int thumbKey: Thumbs.key(info.url)
-                x: bar.xOf(run.origin)
-                width: Math.max(0, bar.xOf(run.end) - x)
+                x: bar.xOf(seg.start)
+                width: Math.max(0, (seg.end - seg.start) * bar.pxPerMs)
                 height: filmRow.height
                 clip: true
+                // Only the part on screen paints, however far the zoom.
+                readonly property real visX: Math.max(0, -x)
+                readonly property real visW: Math.max(0, Math.min(width, bar.width - x) - visX)
+                // Source ms at the left of the visible part.
+                readonly property real visFrom: seg.start - seg.origin + visX / bar.pxPerMs
 
                 Item {
                     id: film
                     anchors.fill: parent
-                    readonly property real length: runItem.run.end - runItem.run.origin
-                    readonly property int first: Math.max(0, Math.floor((bar.viewStart - runItem.run.origin) / bar.frameStep))
-                    readonly property int last: Math.min(Math.ceil(length / bar.frameStep),
-                                                         Math.ceil((bar.viewStart + bar.viewMs - runItem.run.origin) / bar.frameStep))
-                    readonly property int count: runItem.thumbKey >= 0 ? Math.max(0, last - first) : 0
+                    readonly property int first: Math.max(0, Math.floor(segItem.visFrom / bar.frameStep))
+                    readonly property int last: Math.min(Math.ceil((segItem.seg.end - segItem.seg.origin) / bar.frameStep),
+                                                         Math.ceil((segItem.visFrom + segItem.visW / bar.pxPerMs) / bar.frameStep))
+                    readonly property int count: segItem.thumbKey >= 0 ? Math.max(0, last - first) : 0
                     Repeater {
                         model: film.count
                         delegate: Image {
                             required property int index
                             readonly property real time: (film.first + index) * bar.frameStep
-                            x: Math.round(bar.xOf(runItem.run.origin + time) - runItem.x)
-                            width: Math.ceil(bar.frameStep / bar.viewMs * bar.width) + 1
+                            x: Math.round((segItem.seg.origin + time - segItem.seg.start) * bar.pxPerMs)
+                            width: Math.ceil(bar.frameStep * bar.pxPerMs) + 1
                             height: film.height
                             // One decode size for every layout, so frames are cached once.
                             sourceSize.height: 144
                             fillMode: Image.PreserveAspectCrop
                             asynchronous: true
-                            source: "image://thumbs/" + runItem.thumbKey + "/" + Math.round(time)
+                            source: "image://thumbs/" + segItem.thumbKey + "/" + Math.round(time)
                         }
                     }
                 }
@@ -288,12 +353,14 @@ Item {
                         required property real end
                         required property int speaker
                         required property int source
-                        readonly property bool on: bar.position >= runItem.run.origin + start && bar.position < runItem.run.origin + end
+                        readonly property real from: segItem.seg.origin + start
+                        readonly property real to: segItem.seg.origin + end
+                        readonly property bool on: bar.position >= from && bar.position < to
                         readonly property int tone: speaker > 0 ? speaker : 1
                         readonly property color edge: speaker > 0 ? Theme.speaker(on ? Theme.speakerEdgeOn : Theme.speakerEdge, tone) : "#22FFFFFF"
-                        visible: source === runItem.run.source
-                        x: bar.xOf(runItem.run.origin + start) - runItem.x
-                        width: Math.max(1, bar.xOf(runItem.run.origin + end) - bar.xOf(runItem.run.origin + start))
+                        visible: source === segItem.seg.source && to > segItem.seg.start && from < segItem.seg.end
+                        x: (from - segItem.seg.start) * bar.pxPerMs
+                        width: Math.max(1, (end - start) * bar.pxPerMs)
                         height: filmRow.height
                         color: speaker > 0 ? Theme.speaker(on ? Theme.speakerRegionOn : Theme.speakerRegion, tone)
                                            : on ? "#14FFFFFF" : "#08FFFFFF"
@@ -303,31 +370,32 @@ Item {
                 }
 
                 Waveform {
-                    // Spans the whole bar so its view maps 1:1 onto bar.xOf.
-                    x: -runItem.x
-                    width: bar.width
+                    x: segItem.visX
+                    width: segItem.visW
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: 2
                     height: film.count > 0 ? Math.round(filmRow.height * 0.55) : filmRow.height - 4
-                    source: runItem.info.url
+                    source: segItem.info.url
                     track: bar.audioTrack
-                    trackCount: runItem.info.audioTracks < 0 ? 1 : runItem.info.audioTracks
-                    duration: bar.viewMs
-                    viewStart: bar.viewStart - runItem.run.origin
-                    playhead: bar.position - runItem.run.origin
+                    trackCount: segItem.info.audioTracks < 0 ? 1 : segItem.info.audioTracks
+                    duration: segItem.visW / bar.pxPerMs
+                    viewStart: segItem.visFrom
+                    playhead: bar.position - segItem.seg.origin
                     color: film.count > 0 ? Theme.filmWave : Theme.wave
                     playedColor: Theme.played
                 }
 
                 // Keyframe ticks along the bottom edge.
                 Canvas {
-                    anchors.fill: parent
-                    readonly property var keys: bar.keyframes[runItem.info.url.toString()] ?? []
-                    readonly property real originX: bar.xOf(runItem.run.origin) - runItem.x
-                    readonly property real pxPerMs: bar.width / bar.viewMs
+                    x: segItem.visX
+                    width: segItem.visW
+                    height: parent.height
+                    readonly property var keys: bar.keyframes[segItem.info.url.toString()] ?? []
+                    readonly property real from: segItem.visFrom
+                    readonly property real pxPerMs: bar.pxPerMs
                     visible: keys.length > 0
                     onKeysChanged: requestPaint()
-                    onOriginXChanged: requestPaint()
+                    onFromChanged: requestPaint()
                     onPxPerMsChanged: requestPaint()
                     onWidthChanged: requestPaint()
                     onPaint: {
@@ -336,7 +404,7 @@ Item {
                         g.fillStyle = "rgba(255, 255, 255, 0.35)";
                         let lastX = -10;
                         for (const ms of keys) {
-                            const x = Math.round(originX + ms * pxPerMs);
+                            const x = Math.round((ms - from) * pxPerMs);
                             if (x < 0) continue;
                             if (x > width) break;
                             if (x - lastX < 4) continue;
@@ -348,10 +416,10 @@ Item {
 
                 // Which video, once there is more than one.
                 Rectangle {
-                    visible: bar.severalRuns && runItem.width > 60
+                    visible: bar.severalRuns && segItem.seg.first && segItem.width > 60
                     x: 4
                     y: 4
-                    width: Math.min(nameLabel.implicitWidth + 10, runItem.width - 8)
+                    width: Math.min(nameLabel.implicitWidth + 10, segItem.width - 8)
                     height: nameLabel.implicitHeight + 4
                     radius: 2
                     color: "#B3141414"
@@ -360,18 +428,19 @@ Item {
                         id: nameLabel
                         x: 5
                         anchors.verticalCenter: parent.verticalCenter
-                        text: bar.fileName(runItem.info.url) || ("Video " + (runItem.run.source + 1))
+                        text: bar.fileName(segItem.info.url) || ("Video " + (segItem.seg.source + 1))
                         color: Theme.textSoft
                         font.family: Theme.mono
                         font.pixelSize: 10
                     }
                 }
-                // Where one video's footage ends and the next begins.
+                // Where one video's footage ends and the next begins, or with
+                // cuts hidden, where a cut was taken out.
                 Rectangle {
-                    visible: runItem.index > 0
-                    width: 2
+                    visible: segItem.index > 0
+                    width: segItem.seg.first ? 2 : 1
                     height: parent.height
-                    color: Theme.timelineBg
+                    color: segItem.seg.first ? Theme.timelineBg : Theme.cutShade
                 }
             }
         }
@@ -398,7 +467,7 @@ Item {
                 readonly property var span: bar.clips[index] ?? { start: 0, end: 0 }
                 readonly property bool lifted: area.moving === index
                 readonly property bool showHandles: width >= 2 * bar.handleW
-                readonly property bool touchesPrev: index > 0 && span.start === (bar.clips[index - 1]?.end ?? -1)
+                readonly property bool touchesPrev: index > 0 && (bar.hideCuts || span.start === (bar.clips[index - 1]?.end ?? -1))
                 x: bar.xOf(span.start)
                 width: Math.max(1, bar.xOf(span.end) - x)
                 height: filmRow.height
@@ -436,7 +505,7 @@ Item {
                     color: Theme.void_
                 }
                 Rectangle {
-                    visible: bar.hovered === clipItem.index && clipItem.width > 48 && bar.clipCount > 1 && area.moving < 0
+                    visible: bar.hovered === clipItem.index && clipItem.width > 48 && area.moving < 0
                     x: parent.width - width - bar.handleW - 4
                     y: 4
                     z: 3
@@ -464,7 +533,7 @@ Item {
         Rectangle {
             visible: area.moving >= 0
             x: area.mouseX - area.grabX
-            width: area.moving >= 0 ? bar.xOf(bar.clips[area.moving].end) - bar.xOf(bar.clips[area.moving].start) : 0
+            width: area.moving >= 0 ? (bar.clips[area.moving].end - bar.clips[area.moving].start) * bar.pxPerMs : 0
             height: filmRow.height
             z: 4
             color: Theme.accentRow
@@ -513,13 +582,13 @@ Item {
         }
 
         Repeater {
-            model: bar.runCount
+            model: bar.segmentCount
             delegate: Item {
                 id: laneRun
                 required property int index
-                readonly property var run: bar.runs[index] ?? { source: 0, origin: 0, end: 0 }
-                x: bar.xOf(run.origin)
-                width: Math.max(0, bar.xOf(run.end) - x)
+                readonly property var seg: bar.segments[index] ?? { start: 0, end: 0, origin: 0, source: 0 }
+                x: bar.xOf(seg.start)
+                width: Math.max(0, (seg.end - seg.start) * bar.pxPerMs)
                 height: lane.height
                 clip: true
 
@@ -534,16 +603,16 @@ Item {
                         required property int speaker
                         required property int source
 
-                        readonly property real origin: laneRun.run.origin
+                        readonly property real origin: laneRun.seg.origin
                         readonly property bool on: bar.position >= origin + start && bar.position < origin + end
                         readonly property color ink: speaker > 0 ? Theme.speaker(Theme.speakerInk, speaker) : Theme.textDim
                         readonly property bool showHandles: width >= 16
                         readonly property int activeEdge: drag.pressed
                             ? (drag.mode === 1 || drag.mode === 2 ? drag.mode : 0)
                             : (drag.containsMouse ? drag.edgeAt(drag.mouseX) : 0)
-                        visible: source === laneRun.run.source
-                        x: bar.xOf(origin + start) - laneRun.x
-                        width: Math.max(2, bar.xOf(origin + end) - bar.xOf(origin + start) - 2)
+                        visible: source === laneRun.seg.source && origin + end > laneRun.seg.start && origin + start < laneRun.seg.end
+                        x: (origin + start - laneRun.seg.start) * bar.pxPerMs
+                        width: Math.max(2, (end - start) * bar.pxPerMs - 2)
                         height: lane.height
                         radius: 2
                         opacity: bar.timeline.clipAt(origin + start) >= 0 || bar.timeline.clipAt(origin + end - 1) >= 0 ? 1 : 0.35
@@ -690,7 +759,8 @@ Item {
 
     // Playhead with its time label.
     Item {
-        visible: bar.position >= bar.viewStart && bar.position <= bar.viewStart + bar.viewMs
+        readonly property real at: bar.dOf(bar.position)
+        visible: at >= bar.viewStart && at <= bar.viewStart + bar.viewMs
         x: bar.xOf(bar.position)
         z: 4
         width: 0
@@ -713,7 +783,7 @@ Item {
             Text {
                 id: headLabel
                 anchors.centerIn: parent
-                text: bar.fmt(bar.position)
+                text: bar.fmt(bar.dOf(bar.position))
                 color: Theme.textBright
                 font.family: Theme.mono
                 font.pixelSize: 10
@@ -742,6 +812,11 @@ Item {
         property bool first: false
         // Playhead at press time; the live one follows the dragged edge.
         property real snapMs: 0
+        // The grabbed edge at press, in track ms and x: the pointer stands in
+        // for it, measured from there, since with cuts hidden the footage
+        // around it re-lays out as it moves.
+        property real edgeMs: 0
+        property real edgeX: 0
         // Clip under the press, which a hold lifts to move.
         property int pressClip: -1
         property real pressX: 0
@@ -749,15 +824,14 @@ Item {
         property real grabX: 0
         readonly property var drop: moving >= 0 ? bar.dropAt(moving, bar.msAt(mouseX)) : ({ to: 0, x: 0 })
 
-        function snap(x) {
-            return Math.abs(x - bar.xOf(snapMs)) <= 8 ? Math.round(snapMs) : bar.msAt(x);
-        }
         function dragTo(x) {
             if (!grab) {
                 bar.seek(bar.msAt(x));
                 return;
             }
-            if (bar.timeline.trim(grab.i, grab.start, snap(x), first))
+            const t = Math.round(edgeMs + (x - edgeX) / bar.pxPerMs);
+            const snapped = Math.abs(t - snapMs) * bar.pxPerMs <= 8 ? Math.round(snapMs) : t;
+            if (bar.timeline.trim(grab.i, grab.start, snapped, first))
                 first = false;
             const c = bar.timeline.clips[grab.i];
             if (c) bar.seek(grab.start ? c.start : c.end - 1);
@@ -778,6 +852,11 @@ Item {
             first = true;
             snapMs = bar.position;
             pressX = mouse.x;
+            if (grab) {
+                edgeMs = grab.start ? bar.clips[grab.i].start : bar.clips[grab.i].end;
+                edgeX = bar.xOf(edgeMs);
+                bar.heldDuration = bar.duration;
+            }
             pressClip = !grab && mouse.y >= bar.rulerH ? bar.timeline.clipAt(bar.msAt(mouse.x)) : -1;
             if (pressClip >= 0) hold.restart();
             if (!grab) dragTo(mouse.x);
@@ -796,12 +875,14 @@ Item {
                 if (bar.timeline.move(from, to)) bar.seek(bar.timeline.clips[to].start);
             }
             grab = null;
+            bar.heldDuration = 0;
             pressClip = -1;
         }
         onCanceled: {
             hold.stop();
             moving = -1;
             grab = null;
+            bar.heldDuration = 0;
             pressClip = -1;
         }
         onDoubleClicked: mouse => {

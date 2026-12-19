@@ -39,6 +39,9 @@ Item {
             tl.duration = 10000;
             root.pos = 0;
             tr.captions.clear();
+            bar.hideCuts = true;
+            bar.zoom = 1;
+            bar.viewStart = 0;
         }
 
         function test_laneAddsAndRetimesCaptions() {
@@ -147,10 +150,45 @@ Item {
         }
 
         function test_doubleClickGapRestores() {
+            bar.hideCuts = false;
             tl.split(3000);
             tl.split(6000);
             tl.remove(1);
             mouseDoubleClickSequence(bar, 450, 50);
+            compare(tl.clips.length, 1);
+        }
+
+        function test_hiddenCutsDropOut() {
+            tl.split(3000);
+            tl.split(6000);
+            tl.remove(1);  // keeps [0,3000) and [6000,10000): 7 s shown
+            compare(bar.duration, 7000);
+            compare(bar.xOf(6000), bar.xOf(3000));  // the cut takes no room
+            fuzzyCompare(bar.xOf(6000), 3000 / 7000 * 1000, 0.01);
+            mouseClick(bar, 500, 50);  // 3.5 s into the edit: 0.5 s into the second clip
+            compare(root.pos, 6500);
+            // Double-click the edge where the cut was: it comes back.
+            mouseDoubleClickSequence(bar, Math.round(bar.xOf(6000)), 50);
+            compare(tl.clips.length, 1);
+            compare(bar.duration, 10000);
+        }
+
+        function test_trimWithCutsHiddenFollowsPointer() {
+            tl.split(5000);
+            tl.remove(0);  // keeps [5000,10000), shown over the full width
+            mousePress(bar, 996, 50);
+            mouseMove(bar, 900, 50);
+            mouseMove(bar, 800, 50);  // scale held: 200 px back is 1 s
+            mouseRelease(bar, 800, 50);
+            compare(tl.clips[0].end, 9000);
+            compare(bar.duration, 4000);
+        }
+
+        function test_removesLastClip() {
+            tl.remove(0);
+            compare(tl.clips.length, 0);
+            compare(tl.duration, 0);
+            verify(tl.undo());
             compare(tl.clips.length, 1);
         }
 

@@ -4,5 +4,3 @@ models/
 *.mp4
 *.mkv
 *.mov
-# Prebuilt transcribe.cpp binaries; scripts/fetch-transcribe.sh restores them.
-third_party/transcribe/*-*/

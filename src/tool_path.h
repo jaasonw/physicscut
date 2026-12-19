@@ -24,4 +24,15 @@ inline QString ConfigPath() {
       .filePath("physicscut.ini");
 }
 
+// A "models" folder beside the exe or in a parent (dev builds sit in
+// build/<preset>).
+inline QString DefaultModelsDir() {
+  QDir d(QCoreApplication::applicationDirPath());
+  for (int i = 0; i < 4; ++i) {
+    if (d.exists("models")) return d.filePath("models");
+    if (!d.cdUp()) break;
+  }
+  return QDir(QCoreApplication::applicationDirPath()).filePath("models");
+}
+
 }  // namespace physicscut

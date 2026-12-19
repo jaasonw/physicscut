@@ -131,6 +131,12 @@ std::string ModelName(std::string_view filename);
 std::vector<std::string> AudioDecodeArgs(std::string_view source, int track,
                                          int track_count);
 
+// ffmpeg args writing one audio track (or all mixed when track < 0) as
+// 16 kHz mono float WAV on stdout for the local speech server (lossless:
+// the same samples the models read).
+std::vector<std::string> AudioWavArgs(std::string_view source, int track,
+                                      int track_count);
+
 // ffmpeg args encoding one audio track (or all mixed when track < 0) to
 // 16 kHz mono 64 kbps MP3 on stdout for cloud transcription uploads.
 std::vector<std::string> AudioEncodeArgs(std::string_view source, int track,

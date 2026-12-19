@@ -471,6 +471,14 @@ std::vector<std::string> AudioDecodeArgs(std::string_view source, int track,
   return args;
 }
 
+std::vector<std::string> AudioWavArgs(std::string_view source, int track,
+                                      int track_count) {
+  auto args = AudioInputArgs(source, track, track_count);
+  args.insert(args.end(), {"-ac", "1", "-ar", "16000", "-c:a", "pcm_f32le",
+                           "-f", "wav", "pipe:1"});
+  return args;
+}
+
 std::vector<std::string> AudioEncodeArgs(std::string_view source, int track,
                                          int track_count) {
   auto args = AudioInputArgs(source, track, track_count);

@@ -69,16 +69,24 @@ class TranscribeTest : public QObject {
   void speakersAreTold() {
     Transcriber t;
     t.setModelsDir(PHYSICSCUT_MODELS_DIR);
-    if (!t.canDiarize()) QSKIP("no Sortformer model or transcribe.cpp");
+    if (!t.canDiarize()) QSKIP("no Sortformer model");
     const auto& models = t.models();
     const auto it = std::ranges::find_if(models, [](const QVariant& m) {
       return m.toMap()["engine"] == "Parakeet";
     });
     if (it == models.end()) QSKIP("no Parakeet model");
+    // Stages stream from physicscut-stt as server-sent events.
+    QStringList stages;
+    connect(&t, &Transcriber::stateChanged, this, [&] {
+      if (!stages.contains(t.status())) stages.append(t.status());
+    });
     QVERIFY(t.start(QUrl::fromLocalFile(PHYSICSCUT_TWO_SPEAKERS),
                     it->toMap()["path"].toString(), 0, 1, "en", false, true));
     QTRY_VERIFY_WITH_TIMEOUT(!t.busy(), 120'000);
     QVERIFY2(t.error().isEmpty(), qPrintable(t.error()));
+    QVERIFY2(
+        stages.contains("Transcribing") && stages.contains("Finding speakers"),
+        qPrintable(stages.join(", ")));
     QCOMPARE(t.captions()->speakers().size(), 2);
     // Voice A, then voice B ("... check the map."), then voice A again.
     const auto& caps = t.captions()->items();

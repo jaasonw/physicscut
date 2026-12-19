@@ -1,13 +1,18 @@
 #include "remote_stt.h"
 
+#include <QHash>
 #include <QHostAddress>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTest>
+#include <algorithm>
+
+#include "stt_api.h"
 
 class RemoteSttTest : public QObject {
   Q_OBJECT
@@ -186,6 +191,82 @@ class RemoteSttTest : public QObject {
     QCOMPARE(err, QString("Invalid API key"));
   }
 
+  // The app writes uploads with QHttpMultiPart; physicscut-stt reads them with
+  // ParseMultipart.
+  void serverReadsAppMultipart() {
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    QByteArray received;
+    connect(&server, &QTcpServer::newConnection, &server, [&] {
+      QTcpSocket* sock = server.nextPendingConnection();
+      connect(sock, &QTcpSocket::readyRead, sock, [sock, &received] {
+        received += sock->readAll();
+        const qsizetype head = received.indexOf("\r\n\r\n");
+        const QRegularExpressionMatch len =
+            QRegularExpression("Content-Length: (\\d+)",
+                               QRegularExpression::CaseInsensitiveOption)
+                .match(QString::fromLatin1(
+                    received.first(std::max<qsizetype>(head, 0))));
+        if (head < 0 || !len.hasMatch() ||
+            received.size() - head - 4 < len.captured(1).toLongLong()) {
+          return;
+        }
+        sock->write(
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
+            "Connection: close\r\n\r\n{}");
+        sock->disconnectFromHost();
+      });
+    });
+    QNetworkAccessManager net;
+    QNetworkRequest req(
+        QUrl(QString("http://127.0.0.1:%1/v1/audio/transcriptions")
+                 .arg(server.serverPort())));
+    // Audio bytes that look like a boundary must not end the part.
+    const QByteArray audio("RIFF\r\n--x\r\n\0WAV", 15);
+    QHttpMultiPart* mp = physicscut::BuildTranscriptionMultipart(
+        audio, "audio.wav", "ggml-base.bin", "en", true, true, true, nullptr);
+    QNetworkReply* reply = net.post(req, mp);
+    mp->setParent(reply);
+    QSignalSpy done(reply, &QNetworkReply::finished);
+    QVERIFY(done.wait(5'000));
+    reply->deleteLater();
+
+    const qsizetype head = received.indexOf("\r\n\r\n");
+    QVERIFY(head > 0);
+    const QRegularExpressionMatch type =
+        QRegularExpression("Content-Type: ([^\r]+)",
+                           QRegularExpression::CaseInsensitiveOption)
+            .match(QString::fromLatin1(received.first(head)));
+    QVERIFY(type.hasMatch());
+    const auto parts = physicscut::ParseMultipart(received.sliced(head + 4),
+                                                  type.captured(1).toLatin1());
+    if (!parts) QFAIL("no parts");
+    QHash<QByteArray, physicscut::FormPart> by_name;
+    for (const physicscut::FormPart& p : *parts) by_name.insert(p.name, p);
+    QCOMPARE(by_name.value("file").body, audio);
+    QCOMPARE(by_name.value("file").filename, QByteArray("audio.wav"));
+    QCOMPARE(by_name.value("model").body, QByteArray("ggml-base.bin"));
+    QCOMPARE(by_name.value("language").body, QByteArray("en"));
+    QCOMPARE(by_name.value("response_format").body, QByteArray("verbose_json"));
+    QCOMPARE(by_name.value("diarize").body, QByteArray("true"));
+    QCOMPARE(by_name.value("stream").body, QByteArray("true"));
+  }
+
+  // physicscut-stt's verbose_json must come back as the captions it sent.
+  void localTranscriptRoundTrips() {
+    const std::vector<physicscut::Caption> captions{
+        {.start = 0, .end = 1'500, .text = "Hello there.", .speaker = 1},
+        {.start = 1'500, .end = 3'210, .text = "General Kenobi.", .speaker = 2},
+        {.start = 4'000, .end = 4'500, .text = "Hm.", .speaker = 0},
+        {.start = 4'500, .end = 5'001, .text = "Again.", .speaker = 1}};
+    QString err;
+    const auto tx = physicscut::ParseOpenAiTranscript(
+        physicscut::TranscriptJson(captions, 5.1), 0, &err);
+    if (!tx) QFAIL(qPrintable(err));
+    QCOMPARE(tx->speakers, 2);
+    QVERIFY(tx->captions == captions);
+  }
+
   void sendsAuthorizationHeaderOnMultipartPost() {
     QTcpServer server;
     QVERIFY(server.listen(QHostAddress::LocalHost, 0));
@@ -212,7 +293,8 @@ class RemoteSttTest : public QObject {
                  .arg(server.serverPort())));
     req.setRawHeader("Authorization", "Bearer sk-or-v1-testtoken");
     QHttpMultiPart* mp = physicscut::BuildTranscriptionMultipart(
-        "MP3DATA", "elevenlabs/scribe-v2", "en", true, true, nullptr);
+        "MP3DATA", "audio.mp3", "elevenlabs/scribe-v2", "en", true, true, false,
+        nullptr);
     QNetworkReply* reply = net.post(req, mp);
     mp->setParent(reply);
     QSignalSpy done(reply, &QNetworkReply::finished);

@@ -2,8 +2,8 @@
 if(POLICY CMP0207)
   cmake_policy(SET CMP0207 NEW)
 endif()
-if(NOT DEFINED EXE OR NOT DEFINED OUT_DIR OR NOT DEFINED BIN_DIR)
-  message(FATAL_ERROR "stage_portable.cmake requires EXE, OUT_DIR, and BIN_DIR")
+if(NOT DEFINED EXE OR NOT DEFINED STT_EXE OR NOT DEFINED OUT_DIR OR NOT DEFINED DEPS_BIN_DIR OR NOT DEFINED BIN_DIR)
+  message(FATAL_ERROR "stage_portable.cmake requires EXE, STT_EXE, OUT_DIR, DEPS_BIN_DIR, and BIN_DIR")
 endif()
 
 function(stage_file src dst)
@@ -12,18 +12,13 @@ function(stage_file src dst)
   endif()
 endfunction()
 
-set(extra_modules)
-foreach(backend ggml-vulkan.dll ggml-cpu-x64.dll ggml-cpu-haswell.dll)
-  if(EXISTS "${BIN_DIR}/${backend}")
-    list(APPEND extra_modules "${BIN_DIR}/${backend}")
-    stage_file("${BIN_DIR}/${backend}" "${OUT_DIR}/${backend}")
-  endif()
-endforeach()
+# ggml's backend plugins are loaded at runtime, so resolve their imports too.
+file(GLOB extra_modules "${OUT_DIR}/ggml-*.dll")
 
 file(GET_RUNTIME_DEPENDENCIES
-  EXECUTABLES "${EXE}"
+  EXECUTABLES "${EXE}" "${STT_EXE}"
   MODULES ${extra_modules}
-  DIRECTORIES "${BIN_DIR}"
+  DIRECTORIES "${DEPS_BIN_DIR}" "${BIN_DIR}"
   RESOLVED_DEPENDENCIES_VAR resolved
   UNRESOLVED_DEPENDENCIES_VAR unresolved
   CONFLICTING_DEPENDENCIES_PREFIX conflicting

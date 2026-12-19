@@ -59,7 +59,11 @@ void FillGapAndJoin() {
   CHECK(e.Spans() == (Clips{{0, 10'000}}));
 
   Edit one(10'000);
-  CHECK(!one.Remove(0));  // the last clip stays
+  CHECK(one.Remove(0));  // the last clip too: the edit is empty
+  CHECK(one.clips().empty() && one.duration() == 0 && one.KeptDuration() == 0);
+  CHECK(!one.ClipAt(0) && one.NextPlayable(0) == 0 && !one.RunAt(0));
+  CHECK(one.Undo());
+  CHECK(one.Spans() == (Clips{{0, 10'000}}));
 }
 
 void UndoRedo() {

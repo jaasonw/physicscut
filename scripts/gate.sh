@@ -3,7 +3,7 @@
 set -euo pipefail
 shopt -s nullglob
 cd "$(dirname "$0")/.."
-export PATH=/c/msys64/mingw64/bin:$PATH
+export PATH=/c/msys64/clang64/bin:$PATH
 for d in /opt/homebrew/opt/ffmpeg-full/bin /usr/local/opt/ffmpeg-full/bin; do
   if [ -d "$d" ]; then export PATH="$d:$PATH"; fi
 done
