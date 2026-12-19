@@ -19,6 +19,8 @@ namespace {
 constexpr auto kModelsDirKey = "modelsDir";
 // Enough of the server's stderr to explain a crash.
 constexpr qsizetype kServerLogKeep = 4096;
+constexpr int kServerStartTimeoutMs = 15'000;
+constexpr int kServerStopTimeoutMs = 3'000;
 
 QString EngineLabel(physicscut::Engine engine) {
   switch (engine) {
@@ -46,19 +48,15 @@ Transcriber::Transcriber(QObject* parent) : QObject(parent) {
   if (models_dir_.isEmpty() || !QDir(models_dir_).exists()) {
     models_dir_ = physicscut::DefaultModelsDir();
   }
-  connect(&server_, &QProcess::readyReadStandardOutput, this,
-          &Transcriber::OnServerOutput);
-  connect(&server_, &QProcess::readyReadStandardError, this, [this] {
-    server_log_ += server_.readAllStandardError();
-    if (server_log_.size() > kServerLogKeep) {
-      server_log_ = server_log_.last(kServerLogKeep);
-    }
+  start_timer_.setSingleShot(true);
+  connect(&start_timer_, &QTimer::timeout, this, [this] {
+    if (!waiting_for_server_) return;
+    const QString log = QString::fromUtf8(server_log_).trimmed();
+    request_.audio.clear();
+    StopServer(false);
+    Finish(std::nullopt, "The speech server timed out while starting." +
+                             (log.isEmpty() ? "" : "\n" + log));
   });
-  connect(&server_, &QProcess::finished, this, &Transcriber::OnServerExit);
-  connect(&server_, &QProcess::errorOccurred, this,
-          [this](QProcess::ProcessError e) {
-            if (e == QProcess::FailedToStart) OnServerExit();
-          });
   refreshModels();
 }
 
@@ -66,7 +64,16 @@ Transcriber::~Transcriber() {
   abort_ = true;
   if (reply_ != nullptr) reply_->abort();
   if (models_reply_ != nullptr) models_reply_->abort();
-  StopServer();
+  StopServer(true);
+  // Wait for any server already retired asynchronously during a restart.
+  for (QProcess* p : findChildren<QProcess*>()) {
+    p->disconnect(this);
+    if (p->state() != QProcess::NotRunning &&
+        !p->waitForFinished(kServerStopTimeoutMs)) {
+      p->kill();
+      p->waitForFinished();
+    }
+  }
 }
 
 void Transcriber::setModelsDir(const QString& dir) {
@@ -174,7 +181,8 @@ void Transcriber::cancel() {
   abort_ = true;
   if (reply_ != nullptr) reply_->abort();
   if (waiting_for_server_) {
-    waiting_for_server_ = false;
+    request_.audio.clear();
+    StopServer(false);
     Finish(std::nullopt, {});
   }
 }
@@ -280,8 +288,8 @@ void Transcriber::Send() {
     SendRequest(request_.verbose);
     return;
   }
-  if (server_.state() == QProcess::Running && server_url_.isValid() &&
-      server_models_dir_ == models_dir_) {
+  if (server_ != nullptr && server_->state() == QProcess::Running &&
+      server_url_.isValid() && server_models_dir_ == models_dir_) {
     SendRequest(true);
     return;
   }
@@ -289,7 +297,7 @@ void Transcriber::Send() {
 }
 
 void Transcriber::StartServer() {
-  StopServer();
+  StopServer(false);
   const QString exe = physicscut::FindTool("physicscut-stt");
   if (exe.isEmpty()) {
     Finish(std::nullopt, "physicscut-stt was not found beside physicscut.");
@@ -301,37 +309,80 @@ void Transcriber::StartServer() {
       QByteArray(reinterpret_cast<const char*>(bits.data()),  // NOLINT
                  static_cast<qsizetype>(sizeof(bits)))
           .toHex();
+  auto* proc = new QProcess(this);
+  server_ = proc;
+  connect(proc, &QProcess::readyReadStandardOutput, this,
+          &Transcriber::OnServerOutput);
+  connect(proc, &QProcess::readyReadStandardError, this, [this, proc] {
+    if (server_ != proc) return;
+    server_log_ += proc->readAllStandardError();
+    if (server_log_.size() > kServerLogKeep) {
+      server_log_ = server_log_.last(kServerLogKeep);
+    }
+  });
+  connect(proc, &QProcess::finished, this,
+          [this, proc] { OnServerExit(proc); });
+  connect(proc, &QProcess::errorOccurred, this,
+          [this, proc](QProcess::ProcessError e) {
+            if (e == QProcess::FailedToStart) OnServerExit(proc);
+          });
   QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
   // Through the environment, not argv, so other processes can't read it.
   env.insert("PHYSICSCUT_STT_API_KEY", QString::fromLatin1(server_key_));
-  server_.setProcessEnvironment(env);
+  proc->setProcessEnvironment(env);
   server_models_dir_ = models_dir_;
   server_log_.clear();
   server_url_.clear();
   waiting_for_server_ = true;
   status_ = "Starting speech server";
   emit stateChanged();
-  server_.start(exe, {"--models-dir", models_dir_, "--exit-with-stdin"});
+  start_timer_.start(kServerStartTimeoutMs);
+  proc->start(exe, {"--models-dir", models_dir_, "--exit-with-stdin"});
 }
 
-void Transcriber::StopServer() {
-  if (server_.state() == QProcess::NotRunning) return;
+void Transcriber::StopServer(bool wait) {
+  start_timer_.stop();
   waiting_for_server_ = false;
   server_url_.clear();
-  // stdin closing tells it to quit; kill if a job won't let go.
-  server_.closeWriteChannel();
-  if (!server_.waitForFinished(3000)) {
-    server_.kill();
-    server_.waitForFinished();
+  if (server_ == nullptr) return;
+  QProcess* old = server_.data();
+  server_.clear();
+  old->disconnect(this);
+  if (old->state() == QProcess::NotRunning) {
+    old->deleteLater();
+    return;
   }
+  // stdin closing tells it to quit; kill if a job won't let go.
+  old->closeWriteChannel();
+  if (wait) {
+    if (!old->waitForFinished(kServerStopTimeoutMs)) {
+      old->kill();
+      old->waitForFinished();
+    }
+    delete old;
+    return;
+  }
+  auto* kill_timer = new QTimer(old);
+  kill_timer->setSingleShot(true);
+  connect(kill_timer, &QTimer::timeout, old, &QProcess::kill);
+  connect(old, &QProcess::started, old, &QProcess::closeWriteChannel);
+  connect(old, &QProcess::errorOccurred, old, [old](QProcess::ProcessError e) {
+    if (e == QProcess::FailedToStart) old->deleteLater();
+  });
+  connect(old, &QProcess::finished, old, &QObject::deleteLater);
+  kill_timer->start(kServerStopTimeoutMs);
 }
 
 void Transcriber::OnServerOutput() {
-  while (server_.canReadLine()) {
-    const QByteArray line = server_.readLine().trimmed();
+  if (server_ == nullptr) return;
+  while (server_->canReadLine()) {
+    const QByteArray line = server_->readLine().trimmed();
     if (line.startsWith("listening ")) {
-      server_url_ = QUrl(QString::fromUtf8(line.sliced(10)));
+      const QUrl url(QString::fromUtf8(line.sliced(10)));
+      if (!url.isValid()) continue;
+      server_url_ = url;
       if (waiting_for_server_) {
+        start_timer_.stop();
         waiting_for_server_ = false;
         SendRequest(true);
       }
@@ -339,7 +390,9 @@ void Transcriber::OnServerOutput() {
   }
 }
 
-void Transcriber::OnServerExit() {
+void Transcriber::OnServerExit(QProcess* proc) {
+  if (server_ != proc) return;
+  start_timer_.stop();
   server_url_.clear();
   if (!waiting_for_server_) return;  // a running request fails on its own
   waiting_for_server_ = false;
@@ -457,7 +510,8 @@ void Transcriber::OnFinished(QNetworkReply* reply, bool verbose_json) {
     msg = http > 0 ? QString("HTTP %1: %2").arg(http).arg(reply->errorString())
                    : reply->errorString();
   }
-  if (request_.local && server_.state() == QProcess::NotRunning) {
+  if (request_.local &&
+      (server_ == nullptr || server_->state() == QProcess::NotRunning)) {
     const QString log = QString::fromUtf8(server_log_).trimmed();
     msg = "The speech server stopped unexpectedly." +
           (log.isEmpty() ? "" : "\n" + log);

@@ -20,11 +20,14 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryFile>
+#include <QTimer>
+#include <QUrl>
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -43,6 +46,9 @@ namespace {
 
 constexpr qsizetype kMaxHeader = qsizetype{64} * 1024;
 constexpr qint64 kMaxBody = qint64{1} << 30;
+constexpr qint64 kMaxReadBuffer = qint64{256} * 1024;
+constexpr int kRequestTimeoutMs = 30'000;
+constexpr std::size_t kMaxActiveJobs = 1;
 constexpr double kSampleRate = 16000.0;
 
 QByteArray Json(const QJsonObject& o) {
@@ -63,10 +69,14 @@ QByteArray Reason(int code) {
       return "Unauthorized";
     case 404:
       return "Not Found";
+    case 408:
+      return "Request Timeout";
     case 411:
       return "Length Required";
     case 413:
       return "Content Too Large";
+    case 503:
+      return "Service Unavailable";
     default:
       return "Internal Server Error";
   }
@@ -91,8 +101,10 @@ QByteArray SseEvent(const QJsonObject& o) {
 
 // Any audio container ffmpeg reads -> 16 kHz mono float PCM.
 std::optional<std::vector<float>> Decode(const QByteArray& audio,
+                                         std::size_t max_bytes,
                                          const std::atomic<bool>& abort,
-                                         QString* error) {
+                                         bool* too_large, QString* error) {
+  *too_large = false;
   const QString ffmpeg = physicscut::FindTool("ffmpeg");
   if (ffmpeg.isEmpty()) {
     *error = "ffmpeg was not found beside physicscut-stt or on PATH.";
@@ -107,17 +119,39 @@ std::optional<std::vector<float>> Decode(const QByteArray& audio,
   QProcess ff;
   ff.start(ffmpeg, {"-hide_banner", "-v", "error", "-i", in.fileName(), "-vn",
                     "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"});
+  if (!ff.waitForStarted()) {
+    *error = "Could not start ffmpeg.";
+    return std::nullopt;
+  }
   QByteArray raw;
-  while (!ff.waitForFinished(100)) {
-    if (ff.state() == QProcess::NotRunning) break;
-    raw += ff.readAllStandardOutput();
+  const auto limit = static_cast<qint64>(max_bytes);
+  auto drain = [&] {
+    while (ff.bytesAvailable() > 0) {
+      const qint64 room = limit + 1 - raw.size();
+      if (room <= 0) break;
+      const QByteArray chunk = ff.read(room);
+      if (chunk.isEmpty()) break;
+      raw += chunk;
+    }
+    if (raw.size() > limit) {
+      *too_large = true;
+      ff.kill();
+      ff.waitForFinished();
+      return false;
+    }
+    return true;
+  };
+  while (ff.state() != QProcess::NotRunning) {
+    ff.waitForReadyRead(100);
+    if (!drain()) return std::nullopt;
     if (abort) {
       ff.kill();
       ff.waitForFinished();
       return std::nullopt;
     }
   }
-  raw += ff.readAllStandardOutput();
+  if (!drain()) return std::nullopt;
+  ff.waitForFinished();
   if (ff.exitStatus() != QProcess::NormalExit || ff.exitCode() != 0) {
     const QString why = QString::fromUtf8(ff.readAllStandardError()).trimmed();
     *error = "Could not decode the audio." + (why.isEmpty() ? "" : "\n" + why);
@@ -143,8 +177,13 @@ struct Job {
 
 class Server final : public QObject {
  public:
-  Server(QString models_dir, QByteArray api_key)
-      : models_dir_(std::move(models_dir)), api_key_(std::move(api_key)) {
+  Server(QString models_dir, QByteArray api_key,
+         std::size_t max_decoded_bytes = physicscut::kMaxDecodedBytes,
+         int request_timeout_ms = kRequestTimeoutMs)
+      : models_dir_(std::move(models_dir)),
+        api_key_(std::move(api_key)),
+        max_decoded_bytes_(max_decoded_bytes),
+        request_timeout_ms_(request_timeout_ms) {
     connect(&tcp_, &QTcpServer::newConnection, this, [this] {
       while (QTcpSocket* s = tcp_.nextPendingConnection()) Accept(s);
     });
@@ -166,81 +205,89 @@ class Server final : public QObject {
  private:
   struct Conn {
     QByteArray buf;
+    QHash<QByteArray, QByteArray> headers;
+    qint64 length = 0;
+    bool translate = false;
+    bool headers_parsed = false;
     bool dispatched = false;
+    QTimer* timer = nullptr;
   };
 
+  void Reject(QTcpSocket* s, int code, const QString& message) {
+    auto it = conns_.find(s);
+    if (it != conns_.end()) {
+      if (it->second.timer != nullptr) it->second.timer->stop();
+      it->second.dispatched = true;
+      it->second.buf.clear();
+    }
+    RespondError(s, code, message);
+    s->flush();
+  }
+
   void Accept(QTcpSocket* s) {
-    conns_.emplace(s, Conn{});
+    s->setReadBufferSize(kMaxReadBuffer);
+    auto* timer = new QTimer(s);
+    timer->setSingleShot(true);
+    timer->start(request_timeout_ms_);
+    Conn conn;
+    conn.timer = timer;
+    conns_.emplace(s, std::move(conn));
+    connect(timer, &QTimer::timeout, this, [this, s] {
+      auto it = conns_.find(s);
+      if (it == conns_.end() || it->second.dispatched) return;
+      Reject(s, 408, "Request timed out.");
+    });
     connect(s, &QTcpSocket::readyRead, this, [this, s] { OnData(s); });
     connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
     connect(s, &QObject::destroyed, this, [this, s] { conns_.erase(s); });
   }
 
-  void OnData(QTcpSocket* s) {
-    Conn& c = conns_[s];
-    if (c.dispatched) {
-      s->readAll();
-      return;
-    }
-    c.buf += s->readAll();
+  bool ReadHeaders(QTcpSocket* s, Conn& c) {
+    const qint64 limit = kMaxHeader + 4 - c.buf.size();
+    const QByteArray chunk = limit > 0 ? s->read(limit) : QByteArray{};
+    if (chunk.isEmpty()) return false;
+    c.buf += chunk;
+    c.timer->start(request_timeout_ms_);
     const qsizetype head_end = c.buf.indexOf("\r\n\r\n");
-    if (head_end < 0) {
-      if (c.buf.size() > kMaxHeader) {
-        c.dispatched = true;
-        RespondError(s, 400, "Request headers are too large.");
-      }
-      return;
+    if (head_end > kMaxHeader ||
+        (head_end < 0 && c.buf.size() >= kMaxHeader + 4)) {
+      Reject(s, 400, "Request headers are too large.");
+      return false;
     }
-    QList<QByteArray> lines = c.buf.first(head_end).split('\n');
+    if (head_end < 0) return false;
+    return ValidateHeaders(s, c, head_end);
+  }
+
+  bool ValidateHeaders(QTcpSocket* s, Conn& c, qsizetype head_end) {
+    const QList<QByteArray> lines = c.buf.first(head_end).split('\n');
     const QList<QByteArray> request = lines.front().trimmed().split(' ');
     if (request.size() < 2) {
-      c.dispatched = true;
-      RespondError(s, 400, "Malformed request line.");
-      return;
+      Reject(s, 400, "Malformed request line.");
+      return false;
     }
-    QHash<QByteArray, QByteArray> headers;
     for (const QByteArray& line : lines.sliced(1)) {
       const qsizetype colon = line.indexOf(':');
       if (colon > 0) {
-        headers.insert(line.first(colon).trimmed().toLower(),
-                       line.sliced(colon + 1).trimmed());
+        c.headers.insert(line.first(colon).trimmed().toLower(),
+                         line.sliced(colon + 1).trimmed());
       }
     }
-    const QByteArray& method = request.at(0);
-    qint64 length = 0;
-    if (method == "POST") {
-      bool ok = false;
-      length = headers.value("content-length").toLongLong(&ok);
-      if (!ok || length < 0) {
-        c.dispatched = true;
-        RespondError(s, 411, "Content-Length is required.");
-        return;
-      }
-      if (length > kMaxBody) {
-        c.dispatched = true;
-        RespondError(s, 413, "The upload is larger than 1 GiB.");
-        return;
-      }
+    if (!api_key_.isEmpty() &&
+        c.headers.value("authorization") != "Bearer " + api_key_) {
+      Reject(s, 401, "Missing or wrong API key.");
+      return false;
     }
-    if (c.buf.size() - head_end - 4 < length) return;  // body still arriving
-    c.dispatched = true;
-    const QByteArray body = c.buf.sliced(head_end + 4, length);
-    c.buf.clear();
-    QByteArray path = request.at(1);
-    if (const qsizetype q = path.indexOf('?'); q >= 0) path.truncate(q);
-    if (path.startsWith("/v1/")) path.remove(0, 3);
-    Route(s, method, path, headers, body);
+    return RouteHeaders(s, c, request.at(0), request.at(1), head_end);
   }
 
-  void Route(QTcpSocket* s, const QByteArray& method, const QByteArray& path,
-             const QHash<QByteArray, QByteArray>& headers,
-             const QByteArray& body) {
-    if (!api_key_.isEmpty() &&
-        headers.value("authorization") != "Bearer " + api_key_) {
-      RespondError(s, 401, "Missing or wrong API key.");
-      return;
-    }
+  bool RouteHeaders(QTcpSocket* s, Conn& c, const QByteArray& method,
+                    QByteArray path, qsizetype head_end) {
+    if (const qsizetype q = path.indexOf('?'); q >= 0) path.truncate(q);
+    if (path.startsWith("/v1/")) path.remove(0, 3);
     if (method == "GET" && path == "/models") {
+      c.timer->stop();
+      c.dispatched = true;
+      c.buf.clear();
       QJsonArray data;
       for (const QFileInfo& f : physicscut::ScanModels(models_dir_).speech) {
         data.append(QJsonObject{
@@ -248,19 +295,60 @@ class Server final : public QObject {
       }
       Respond(s, 200, "application/json",
               Json({{"object", "list"}, {"data", data}}));
-      return;
+      return false;
     }
-    if (method == "POST" &&
-        (path == "/audio/transcriptions" || path == "/audio/translations")) {
-      Start(s, headers.value("content-type"), body,
-            path == "/audio/translations");
-      return;
+    if (method != "POST" ||
+        (path != "/audio/transcriptions" && path != "/audio/translations")) {
+      Reject(s, 404, "No such endpoint.");
+      return false;
     }
-    RespondError(s, 404, "No such endpoint.");
+    if (jobs_.size() >= kMaxActiveJobs) {
+      Reject(s, 503, "Server is busy with another transcription.");
+      return false;
+    }
+    bool ok = false;
+    c.length = c.headers.value("content-length").toLongLong(&ok);
+    if (!ok || c.length < 0) {
+      Reject(s, 411, "Content-Length is required.");
+      return false;
+    }
+    if (c.length > kMaxBody) {
+      Reject(s, 413, "The upload is larger than 1 GiB.");
+      return false;
+    }
+    c.translate = path == "/audio/translations";
+    c.buf.remove(0, head_end + 4);
+    if (c.buf.size() > c.length) c.buf.truncate(c.length);
+    c.headers_parsed = true;
+    return true;
+  }
+
+  void OnData(QTcpSocket* s) {
+    Conn& c = conns_[s];
+    if (c.dispatched) return;
+    if (!c.headers_parsed && !ReadHeaders(s, c)) return;
+    const qint64 need = c.length - c.buf.size();
+    if (need > 0 && s->bytesAvailable() > 0) {
+      const QByteArray chunk = s->read(need);
+      if (!chunk.isEmpty()) {
+        c.buf += chunk;
+        c.timer->start(request_timeout_ms_);
+      }
+    }
+    if (c.buf.size() < c.length) return;  // body still arriving
+    c.timer->stop();
+    c.dispatched = true;
+    const QByteArray body = std::move(c.buf);
+    c.buf.clear();
+    Start(s, c.headers.value("content-type"), body, c.translate);
   }
 
   void Start(QTcpSocket* s, const QByteArray& content_type,
              const QByteArray& body, bool translate) {
+    if (jobs_.size() >= kMaxActiveJobs) {
+      RespondError(s, 503, "Server is busy with another transcription.");
+      return;
+    }
     const auto parts = physicscut::ParseMultipart(body, content_type);
     if (!parts) {
       RespondError(s, 400, "Expected a multipart/form-data upload.");
@@ -352,11 +440,17 @@ class Server final : public QObject {
     const std::atomic<bool>& abort = *job->abort;
     Progress(job, "Reading audio", 0);
     QString error;
-    auto pcm = physicscut::ParseWav16kMono(job->audio);
-    if (!pcm && !abort) pcm = Decode(job->audio, abort, &error);
+    bool too_large = false;
+    auto pcm =
+        physicscut::ParseWav16kMono(job->audio, max_decoded_bytes_, &too_large);
+    if (!pcm && !too_large && !abort) {
+      pcm = Decode(job->audio, max_decoded_bytes_, abort, &too_large, &error);
+    }
     job->audio = {};
     if (abort) {
       Done(job, 0, {});
+    } else if (too_large) {
+      Done(job, 413, ErrorObject("Decoded audio is too large."));
     } else if (!pcm) {
       Done(job, 400, ErrorObject(error));
     } else if (pcm->empty()) {
@@ -482,6 +576,8 @@ class Server final : public QObject {
   QTcpServer tcp_;
   QString models_dir_;
   QByteArray api_key_;
+  std::size_t max_decoded_bytes_;
+  int request_timeout_ms_;
   std::unordered_map<QTcpSocket*, Conn> conns_;
   std::list<std::unique_ptr<Job>> jobs_;
   // One job at a time owns the GPU and the loaded models.
@@ -515,7 +611,15 @@ int main(int argc, char** argv) {
       "key");
   const QCommandLineOption stdin_opt(
       "exit-with-stdin", "Quit when stdin closes (the parent went away).");
-  cli.addOptions({models_opt, host_opt, port_opt, key_opt, stdin_opt});
+  const QCommandLineOption max_decoded_opt(
+      "max-decoded-bytes",
+      "Maximum decoded 16 kHz mono float32 PCM bytes per job.", "bytes",
+      QString::number(physicscut::kMaxDecodedBytes));
+  const QCommandLineOption timeout_opt(
+      "request-timeout-ms", "Idle timeout for incomplete HTTP requests.", "ms",
+      QString::number(kRequestTimeoutMs));
+  cli.addOptions({models_opt, host_opt, port_opt, key_opt, stdin_opt,
+                  max_decoded_opt, timeout_opt});
   cli.process(app);
 
   const QString models = cli.isSet(models_opt) ? cli.value(models_opt)
@@ -524,20 +628,36 @@ int main(int argc, char** argv) {
   if (key.isEmpty()) key = qgetenv("PHYSICSCUT_STT_API_KEY");
   bool port_ok = false;
   const uint port = cli.value(port_opt).toUInt(&port_ok);
+  bool max_ok = false;
+  const qulonglong max_decoded =
+      cli.value(max_decoded_opt).toULongLong(&max_ok);
+  bool timeout_ok = false;
+  const int timeout_ms = cli.value(timeout_opt).toInt(&timeout_ok);
   const QHostAddress host(cli.value(host_opt));
-  if (!port_ok || port > 65535 || host.isNull()) {
-    std::fputs("physicscut-stt: bad --host or --port\n", stderr);
+  const auto max_limit =
+      static_cast<qulonglong>(std::numeric_limits<qsizetype>::max() - 1);
+  if (!port_ok || port > 65535 || host.isNull() || !max_ok ||
+      max_decoded == 0 || max_decoded > max_limit || !timeout_ok ||
+      timeout_ms <= 0) {
+    std::fputs(
+        "physicscut-stt: bad --host, --port, --max-decoded-bytes or "
+        "--request-timeout-ms\n",
+        stderr);
     return 2;
   }
 
-  Server server(models, key);
+  Server server(models, key, static_cast<std::size_t>(max_decoded), timeout_ms);
   if (!server.Listen(host, static_cast<quint16>(port))) {
     std::fputs("physicscut-stt: could not listen\n", stderr);
     return 1;
   }
+  QUrl url;
+  url.setScheme("http");
+  url.setHost(host.toString());
+  url.setPort(server.Port());
+  url.setPath("/v1");
   // The app reads this line to learn the port.
-  const QByteArray line = "listening http://" + host.toString().toUtf8() + ':' +
-                          QByteArray::number(server.Port()) + "/v1\n";
+  const QByteArray line = "listening " + url.toEncoded() + '\n';
   std::fwrite(line.constData(), 1, static_cast<std::size_t>(line.size()),
               stdout);
   std::fflush(stdout);

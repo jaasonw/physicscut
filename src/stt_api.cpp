@@ -49,6 +49,13 @@ std::optional<WavFormat> ReadFmt(QByteArrayView fmt) {
   return ok ? std::optional(f) : std::nullopt;
 }
 
+bool ExceedsDecodedLimit(qsizetype data_bytes, WavFormat f,
+                         std::size_t max_bytes) {
+  const auto sample_bytes = static_cast<std::size_t>(f.format == 1 ? 2 : 4);
+  const auto samples = static_cast<std::size_t>(data_bytes) / sample_bytes;
+  return samples > max_bytes / sizeof(float);
+}
+
 std::vector<float> ReadSamples(QByteArrayView data, WavFormat f) {
   std::vector<float> pcm;
   if (f.format == 1) {
@@ -127,7 +134,10 @@ std::optional<std::vector<FormPart>> ParseMultipart(
   }
 }
 
-std::optional<std::vector<float>> ParseWav16kMono(QByteArrayView wav) {
+std::optional<std::vector<float>> ParseWav16kMono(QByteArrayView wav,
+                                                  std::size_t max_bytes,
+                                                  bool* too_large) {
+  if (too_large != nullptr) *too_large = false;
   if (wav.size() < 12 || !wav.startsWith("RIFF") ||
       wav.sliced(8, 4) != QByteArrayView("WAVE")) {
     return std::nullopt;
@@ -146,6 +156,10 @@ std::optional<std::vector<float>> ParseWav16kMono(QByteArrayView wav) {
       if (!fmt) return std::nullopt;
     } else if (id == QByteArrayView("data")) {
       if (!fmt) return std::nullopt;
+      if (ExceedsDecodedLimit(body.size(), *fmt, max_bytes)) {
+        if (too_large != nullptr) *too_large = true;
+        return std::nullopt;
+      }
       return ReadSamples(body, *fmt);
     }
     at = body_at + size + (size & 1);  // chunks are word-aligned

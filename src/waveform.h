@@ -2,18 +2,18 @@
 
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include <QByteArray>
 #include <QColor>
-#include <QMetaObject>
+#include <QElapsedTimer>
+#include <QProcess>
 #include <QQuickPaintedItem>
 #include <QUrl>
-#include <memory>
 
-class PeakSource;
+#include "peaks.h"
 
 // Peak waveform of one audio track: `duration` ms from `viewStart` fill the
 // width, so a zoomed timeline only paints what it shows.
-// Decodes in the background with ffmpeg and keeps only 10 ms peaks; every
-// Waveform of the same video and track shares one decode.
+// Decodes in the background with ffmpeg and keeps only 10 ms peaks.
 class Waveform : public QQuickPaintedItem {
   Q_OBJECT
   QML_ELEMENT
@@ -33,6 +33,7 @@ class Waveform : public QQuickPaintedItem {
       qreal playhead READ playhead WRITE setPlayhead NOTIFY playheadChanged)
   Q_PROPERTY(QColor playedColor READ playedColor WRITE setPlayedColor NOTIFY
                  colorChanged)
+  Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
 
  public:
   explicit Waveform(QQuickItem* parent = nullptr);
@@ -58,6 +59,9 @@ class Waveform : public QQuickPaintedItem {
   void setPlayhead(qreal ms);
   [[nodiscard]] QColor playedColor() const { return played_color_; }
   void setPlayedColor(const QColor& color);
+  [[nodiscard]] bool loading() const {
+    return proc_.state() != QProcess::NotRunning;
+  }
 
   void paint(QPainter* painter) override;
 
@@ -67,10 +71,12 @@ class Waveform : public QQuickPaintedItem {
   void durationChanged();
   void colorChanged();
   void playheadChanged();
+  void loadingChanged();
 
  private:
   void ScheduleRestart();
   void Restart();
+  void OnData();
 
   QUrl source_;
   int track_ = 0;
@@ -80,7 +86,9 @@ class Waveform : public QQuickPaintedItem {
   QColor color_ = Qt::gray;
   QColor played_color_ = Qt::gray;
   qreal playhead_ = 0;
-  std::shared_ptr<PeakSource> peaks_;
-  QMetaObject::Connection peaks_changed_;
+  QProcess proc_;
+  QByteArray carry_;  // bytes of a float split across reads
+  physicscut::PeakBuilder peaks_;
+  QElapsedTimer last_paint_;
   bool restart_pending_ = false;
 };

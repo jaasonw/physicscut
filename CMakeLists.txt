@@ -223,6 +223,15 @@ qt_add_executable(stt_api_test tests/stt_api_test.cpp)
 target_link_libraries(stt_api_test PRIVATE Qt6::Test physicscut_api physicscut_flags)
 add_test(NAME stt_api COMMAND stt_api_test)
 
+qt_add_executable(stt_server_test tests/stt_server_test.cpp)
+target_compile_definitions(stt_server_test PRIVATE
+  PHYSICSCUT_MODELS_DIR="${PHYSICSCUT_TEST_MODELS_DIR}"
+  PHYSICSCUT_SPEECH="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/speech.opus")
+target_link_libraries(stt_server_test PRIVATE Qt6::Test Qt6::Network physicscut_api
+  physicscut_core physicscut_flags)
+add_dependencies(stt_server_test physicscut-stt)
+add_test(NAME stt_server COMMAND stt_server_test)
+
 qt_add_executable(remote_stt_test tests/remote_stt_test.cpp)
 target_link_libraries(remote_stt_test PRIVATE Qt6::Test Qt6::Network physicscut_ui physicscut_api
   physicscut_core)
@@ -259,7 +268,7 @@ set_target_properties(physicscut export_test remote_stt_test transcribe_test ui_
   QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 if(PHYSICSCUT_QT_TYPE STREQUAL "STATIC_LIBRARY")
   # Same plugin trim as the app; static libtiff's own deps aren't linked.
-  foreach(_t export_test remote_stt_test transcribe_test physicscut-stt stt_api_test)
+  foreach(_t export_test remote_stt_test transcribe_test physicscut-stt stt_api_test stt_server_test)
     qt_import_plugins(${_t} EXCLUDE_BY_TYPE imageformats tls
       INCLUDE Qt6::QSchannelBackendPlugin)
   endforeach()

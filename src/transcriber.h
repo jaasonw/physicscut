@@ -8,6 +8,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QProcess>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantList>
 #include <atomic>
@@ -111,9 +112,9 @@ class Transcriber : public QObject {
   void Encode(const QStringList& args);
   void Send();
   void StartServer();
-  void StopServer();
+  void StopServer(bool wait);
   void OnServerOutput();
-  void OnServerExit();
+  void OnServerExit(QProcess* proc);
   void SendRequest(bool verbose_json);
   void OnStreamData(QNetworkReply* reply);
   void OnFinished(QNetworkReply* reply, bool verbose_json);
@@ -143,7 +144,8 @@ class Transcriber : public QObject {
   QByteArray sse_buf_;
   QByteArray final_body_;
   // physicscut-stt, serving models_dir_ as it was when started.
-  QProcess server_;
+  QPointer<QProcess> server_;
+  QTimer start_timer_;
   QUrl server_url_;
   QByteArray server_key_;
   QString server_models_dir_;

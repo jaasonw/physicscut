@@ -32,11 +32,16 @@ struct FormPart {
 [[nodiscard]] std::optional<std::vector<FormPart>> ParseMultipart(
     QByteArrayView body, QByteArrayView content_type);
 
+// Default cap for decoded 16 kHz mono float32 PCM (~2.3 hours).
+inline constexpr std::size_t kMaxDecodedBytes = std::size_t{512} << 20;
+
 // 16 kHz mono WAV, PCM16 or float32 -> samples. nullopt for any other WAV
-// (the caller decodes those with ffmpeg). Tolerates the unknown chunk sizes
-// ffmpeg writes when streaming to a pipe.
+// (the caller decodes those with ffmpeg). Sets *too_large when decoded float32
+// output exceeds max_bytes. Tolerates the unknown chunk sizes ffmpeg writes
+// when streaming to a pipe.
 [[nodiscard]] std::optional<std::vector<float>> ParseWav16kMono(
-    QByteArrayView wav);
+    QByteArrayView wav, std::size_t max_bytes = kMaxDecodedBytes,
+    bool* too_large = nullptr);
 
 // verbose_json: full text, duration and one segment per caption, with
 // "speaker" when known. The app's ParseOpenAiTranscript reads it back into

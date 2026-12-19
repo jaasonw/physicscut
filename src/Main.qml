@@ -158,13 +158,7 @@ ApplicationWindow {
     function seekTo(t) { show(Math.min(Math.max(0, t), timeline.duration), rolling); }
     // After an edit the playhead's footage may sit in another video now.
     function resync() {
-        // The last clip went: nothing is left to play.
-        if (!loaded && !player.opening) {
-            rolling = false;
-            player.pause();
-            return;
-        }
-        if (player.opening) return;
+        if (!loaded || player.opening) return;
         const t = Math.min(playhead, timeline.duration);
         const at = timeline.locate(t);
         if (!at) return;
@@ -376,8 +370,6 @@ ApplicationWindow {
         category: "player"
         property real volume: 1.0
         property bool muted: false
-        // The timeline shows the edit as it plays, without the cut footage.
-        property bool hideCuts: true
     }
     function nudgeVolume(by) {
         prefs.volume = Math.min(1, Math.max(0, prefs.volume + by));
@@ -392,7 +384,7 @@ ApplicationWindow {
             sequence: index.toString()
             autoRepeat: false
             enabled: win.editing
-            onActivated: win.seekTo(timelineBar.tOf(Math.round(timelineBar.duration * index / 10)))
+            onActivated: win.seekTo(Math.round(timeline.duration * index / 10))
         }
     }
 
@@ -617,14 +609,14 @@ ApplicationWindow {
                         spacing: 6
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: win.fmt(timelineBar.dOf(win.playhead))
+                            text: win.fmt(win.playhead)
                             color: Theme.text
                             font.family: Theme.mono
                             font.pixelSize: 12
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "/ " + win.fmt(timelineBar.hideCuts ? timeline.keptDuration : timeline.duration)
+                            text: "/ " + win.fmt(timeline.duration)
                             color: Theme.faint
                             font.family: Theme.mono
                             font.pixelSize: 12
@@ -845,7 +837,7 @@ ApplicationWindow {
         // Timeline across the full width.
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: timelineBar.implicitHeight + 22 + timelineTools.height
+            implicitHeight: timelineBar.implicitHeight + 22
             color: Theme.timelineBg
             Rectangle { width: parent.width; height: 1; color: Theme.divider }
 
@@ -857,72 +849,17 @@ ApplicationWindow {
                 onDropped: drop => { if (drop.hasUrls) win.addVideos(drop.urls); }
             }
 
-            Row {
-                id: timelineTools
-                anchors.right: parent.right
-                anchors.rightMargin: 12
-                y: 4
-                height: 26
-                spacing: 4
-                enabled: win.loaded
-                Toggle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "Hide cuts"
-                    font.pixelSize: 11
-                    checked: prefs.hideCuts
-                    onToggled: prefs.hideCuts = checked
-                }
-                Item { width: 10; height: 1 }
-                Btn {
-                    kind: "ghost"
-                    mono: true
-                    text: "−"
-                    implicitHeight: 22
-                    anchors.verticalCenter: parent.verticalCenter
-                    enabled: timelineBar.zoom > 1
-                    onClicked: timelineBar.zoomTo(timelineBar.zoom / 2)
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 44
-                    horizontalAlignment: Text.AlignHCenter
-                    text: (timelineBar.zoom < 10 ? timelineBar.zoom.toFixed(1) : Math.round(timelineBar.zoom)) + "x"
-                    color: Theme.textDim
-                    font.family: Theme.mono
-                    font.pixelSize: 11
-                }
-                Btn {
-                    kind: "ghost"
-                    mono: true
-                    text: "+"
-                    implicitHeight: 22
-                    anchors.verticalCenter: parent.verticalCenter
-                    enabled: timelineBar.zoom < timelineBar.maxZoom
-                    onClicked: timelineBar.zoomTo(timelineBar.zoom * 2)
-                }
-                Btn {
-                    kind: "ghost"
-                    mono: true
-                    text: "Fit"
-                    implicitHeight: 22
-                    anchors.verticalCenter: parent.verticalCenter
-                    enabled: timelineBar.zoom > 1
-                    onClicked: timelineBar.zoomTo(1)
-                }
-            }
-
             TimelineBar {
                 id: timelineBar
                 anchors.fill: parent
                 anchors.leftMargin: 16
                 anchors.rightMargin: 16
-                anchors.topMargin: 8 + timelineTools.height
+                anchors.topMargin: 8
                 anchors.bottomMargin: 14
                 enabled: win.loaded
                 timeline: timeline
                 position: win.playhead
                 audioTrack: win.waveTrack
-                hideCuts: prefs.hideCuts
                 captions: transcriber.captions
                 keyframes: exportDialog.keyframes
                 onSeek: ms => win.seekTo(ms)

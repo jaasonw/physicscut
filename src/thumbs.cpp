@@ -40,9 +40,7 @@ QImage FrameAt(const QString& path, qint64 ms, int height,
                       QString::number(static_cast<double>(ms) / 1000.0, 'f', 3),
                       "-i", path, "-an", "-sn", "-frames:v", "1", "-vf",
                       QString("scale=-2:%1").arg(height), "-f", "image2pipe",
-                      // BMP: QtGui reads it without an image plugin, and the
-                      // static build ships none.
-                      "-c:v", "bmp", "pipe:1"});
+                      "-c:v", "mjpeg", "pipe:1"});
   QElapsedTimer timer;
   timer.start();
   // Polls so a cancel kills ffmpeg instead of waiting it out.
@@ -58,7 +56,7 @@ QImage FrameAt(const QString& path, qint64 ms, int height,
     return {};
   }
   QImage img;
-  img.loadFromData(proc.readAllStandardOutput(), "BMP");
+  img.loadFromData(proc.readAllStandardOutput(), "JPEG");
   return img;
 }
 

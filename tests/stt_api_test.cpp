@@ -70,6 +70,29 @@ class SttApiTest : public QObject {
     QVERIFY(!physicscut::ParseWav16kMono("RIFF"));
   }
 
+  void rejectsOversizedWav() {
+    const QByteArray pcm16 = Le16(0) + Le16(100) + Le16(200) + Le16(300);
+    bool too_large = false;
+    QVERIFY(!physicscut::ParseWav16kMono(
+        Wav(1, 16, 16000, pcm16, static_cast<quint32>(pcm16.size())), 12,
+        &too_large));
+    QVERIFY(too_large);
+
+    const QByteArray f32(16, '\0');
+    too_large = false;
+    QVERIFY(!physicscut::ParseWav16kMono(
+        Wav(3, 32, 16000, f32, static_cast<quint32>(f32.size())), 12,
+        &too_large));
+    QVERIFY(too_large);
+
+    const auto ok = physicscut::ParseWav16kMono(
+        Wav(1, 16, 16000, pcm16, static_cast<quint32>(pcm16.size())), 16,
+        &too_large);
+    if (!ok) QFAIL("expected pcm");
+    QVERIFY(!too_large);
+    QCOMPARE(ok->size(), std::size_t{4});
+  }
+
   void parsesMultipart() {
     const QByteArray body =
         "preamble\r\n"

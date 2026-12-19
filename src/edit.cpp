@@ -180,7 +180,7 @@ bool Edit::Trim(std::size_t i, Edge edge, Ms t, bool record) {
 }
 
 bool Edit::Remove(std::size_t i) {
-  if (i >= clips_.size()) return false;
+  if (i >= clips_.size() || clips_.size() == 1) return false;
   auto next = clips_;
   next.erase(next.begin() + static_cast<std::ptrdiff_t>(i));
   Commit(std::move(next));
