@@ -7,6 +7,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(PHYSICSCUT_PORTABLE "Stage portable runtime DLLs and ffmpeg beside the executable" ON)
+set(PHYSICSCUT_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build/deps/install" CACHE PATH
+  "ggml, whisper.cpp, llama.cpp and transcribe.cpp from scripts/build-deps.sh")
 
 # Default Windows builds use MSYS2 clang64 static Qt when available.
 if(WIN32 AND NOT CMAKE_PREFIX_PATH AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug"
@@ -25,6 +27,13 @@ if(PHYSICSCUT_QT_DIR)
     CACHE PATH "FFmpeg the Qt FFmpeg media backend links")
 endif()
 
+list(PREPEND CMAKE_PREFIX_PATH "${PHYSICSCUT_DEPS_DIR}")
+if(APPLE)
+  set(CMAKE_BUILD_RPATH "@executable_path")
+elseif(UNIX)
+  set(CMAKE_BUILD_RPATH "$ORIGIN")
+endif()
+
 # Prefer static archives (.a) over import libs (.dll.a) when building against
 # static Qt so zlib/png/freetype/harfbuzz/pcre2/b2/brotli link into the exe.
 if(WIN32 AND "${CMAKE_PREFIX_PATH}" MATCHES "qt6-static")
@@ -36,8 +45,10 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Network)
 find_package(whisper REQUIRED)
 find_package(parakeet REQUIRED)
 find_package(llama REQUIRED)
-# llama.cpp's multimodal lib ships without a CMake package.
+# llama.cpp's multimodal lib and transcribe.cpp ship without CMake packages.
 find_library(MTMD_LIBRARY mtmd REQUIRED)
+find_library(MTMD_HASH_LIBRARY vendor-hash REQUIRED)
+find_library(TRANSCRIBE_LIBRARY transcribe REQUIRED)
 qt_standard_project_setup(REQUIRES 6.8)
 
 add_library(physicscut_flags INTERFACE)
@@ -48,6 +59,10 @@ target_compile_options(physicscut_flags INTERFACE
   -ftrivial-auto-var-init=pattern
   # Trap mode needs no sanitizer runtime, which mingw clang lacks.
   $<$<CONFIG:Debug>:-fsanitize=undefined -fsanitize-trap=undefined>)
+if(MINGW)
+  # No libc++.dll or libunwind.dll beside the exe.
+  target_link_options(physicscut_flags INTERFACE -static-libstdc++ -static-libgcc)
+endif()
 # Static deps (FFmpeg) carry DWARF; a shipped exe doesn't need it.
 if(NOT APPLE)
   target_link_options(physicscut_flags INTERFACE $<$<CONFIG:Release>:-s>)
@@ -66,6 +81,10 @@ add_library(physicscut_core STATIC src/edit.cpp src/export_plan.cpp src/captions
 target_link_libraries(physicscut_core PUBLIC physicscut_flags)
 target_include_directories(physicscut_core PUBLIC src)
 
+# Wire format shared by the app and physicscut-stt.
+add_library(physicscut_api STATIC src/stt_api.cpp)
+target_link_libraries(physicscut_api PUBLIC Qt6::Core physicscut_core)
+
 # QML lives in a static module so tests can import it too.
 qt_add_library(physicscut_ui STATIC)
 set_source_files_properties(src/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -78,18 +97,23 @@ qt_add_qml_module(physicscut_ui
     src/CaptionsPanel.qml
   SOURCES src/timeline.h src/timeline.cpp src/exporter.h src/exporter.cpp
     src/caption_list.h src/caption_list.cpp src/transcriber.h src/transcriber.cpp
-    src/stt.h src/stt.cpp src/diarizer.h src/diarizer.cpp
     src/remote_stt.h src/remote_stt.cpp
     src/waveform.h src/waveform.cpp src/history.h src/history.cpp
     src/thumbs.h src/thumbs.cpp
   RESOURCES assets/fonts/Geist.ttf assets/fonts/GeistMono.ttf)
-# transcribe.cpp is loaded at runtime; only its header is needed here.
-target_include_directories(physicscut_ui PRIVATE third_party/transcribe/include)
-target_link_libraries(physicscut_ui PRIVATE Qt6::Quick Qt6::Network physicscut_core whisper parakeet
-  llama ${MTMD_LIBRARY})
+target_link_libraries(physicscut_ui PRIVATE Qt6::Quick Qt6::Network physicscut_core
+  physicscut_api)
+
+# Local speech-to-text server; the app starts it for local models.
+qt_add_executable(physicscut-stt src/stt_server.cpp src/stt.cpp src/diarizer.cpp)
+target_include_directories(physicscut-stt PRIVATE src third_party/transcribe/include)
+target_link_libraries(physicscut-stt PRIVATE Qt6::Network physicscut_api physicscut_core
+  physicscut_flags whisper parakeet ${MTMD_LIBRARY} ${MTMD_HASH_LIBRARY} llama
+  ${TRANSCRIBE_LIBRARY} ggml::ggml)
 
 qt_add_executable(physicscut WIN32 src/main.cpp)
 target_link_libraries(physicscut PRIVATE Qt6::Quick physicscut_uiplugin physicscut_flags)
+add_dependencies(physicscut physicscut-stt)
 
 get_target_property(PHYSICSCUT_QT_TYPE Qt6::Core TYPE)
 if(PHYSICSCUT_QT_TYPE STREQUAL "STATIC_LIBRARY")
@@ -147,13 +171,33 @@ if(PHYSICSCUT_QT_TYPE STREQUAL "STATIC_LIBRARY")
     INCLUDE Qt6::QSchannelBackendPlugin ${PHYSICSCUT_MEDIA_PLUGINS})
 endif()
 
+# ggml and its backend plugins load from beside the exe (tests share the dir).
+# Of the CPU variants, ship the baseline and AVX2 ones.
+if(WIN32)
+  file(GLOB PHYSICSCUT_GGML_LIBS "${PHYSICSCUT_DEPS_DIR}/bin/ggml*.dll")
+else()
+  file(GLOB PHYSICSCUT_GGML_LIBS
+    "${PHYSICSCUT_DEPS_DIR}/lib/libggml*${CMAKE_SHARED_LIBRARY_SUFFIX}*"
+    "${PHYSICSCUT_DEPS_DIR}/lib/libggml*.so"
+    "${PHYSICSCUT_DEPS_DIR}/bin/libggml*.so")
+endif()
+set(_ggml_cpu ${PHYSICSCUT_GGML_LIBS})
+list(FILTER _ggml_cpu INCLUDE REGEX "ggml-cpu-(x64|haswell)\\.")
+list(FILTER PHYSICSCUT_GGML_LIBS EXCLUDE REGEX "ggml-cpu-")
+list(APPEND PHYSICSCUT_GGML_LIBS ${_ggml_cpu})
+add_custom_command(TARGET physicscut-stt POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PHYSICSCUT_GGML_LIBS}
+    $<TARGET_FILE_DIR:physicscut-stt>
+  COMMENT "Staging ggml next to physicscut-stt")
+
 if(WIN32 AND PHYSICSCUT_PORTABLE)
-  get_filename_component(PHYSICSCUT_TOOLCHAIN_LIB_DIR "${MTMD_LIBRARY}" DIRECTORY)
-  get_filename_component(PHYSICSCUT_TOOLCHAIN_BIN_DIR "${PHYSICSCUT_TOOLCHAIN_LIB_DIR}/../bin" ABSOLUTE)
+  get_filename_component(PHYSICSCUT_TOOLCHAIN_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
   add_custom_command(TARGET physicscut POST_BUILD
     COMMAND ${CMAKE_COMMAND}
       -DEXE=$<TARGET_FILE:physicscut>
+      -DSTT_EXE=$<TARGET_FILE:physicscut-stt>
       -DOUT_DIR=$<TARGET_FILE_DIR:physicscut>
+      -DDEPS_BIN_DIR=${PHYSICSCUT_DEPS_DIR}/bin
       -DBIN_DIR=${PHYSICSCUT_TOOLCHAIN_BIN_DIR}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/stage_portable.cmake
     COMMENT "Staging portable runtime next to physicscut.exe")
@@ -175,8 +219,22 @@ qt_add_executable(export_test tests/export_test.cpp)
 target_link_libraries(export_test PRIVATE Qt6::Test Qt6::Quick physicscut_ui physicscut_core)
 add_test(NAME export COMMAND export_test)
 
+qt_add_executable(stt_api_test tests/stt_api_test.cpp)
+target_link_libraries(stt_api_test PRIVATE Qt6::Test physicscut_api physicscut_flags)
+add_test(NAME stt_api COMMAND stt_api_test)
+
+qt_add_executable(stt_server_test tests/stt_server_test.cpp)
+target_compile_definitions(stt_server_test PRIVATE
+  PHYSICSCUT_MODELS_DIR="${PHYSICSCUT_TEST_MODELS_DIR}"
+  PHYSICSCUT_SPEECH="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/speech.opus")
+target_link_libraries(stt_server_test PRIVATE Qt6::Test Qt6::Network physicscut_api
+  physicscut_core physicscut_flags)
+add_dependencies(stt_server_test physicscut-stt)
+add_test(NAME stt_server COMMAND stt_server_test)
+
 qt_add_executable(remote_stt_test tests/remote_stt_test.cpp)
-target_link_libraries(remote_stt_test PRIVATE Qt6::Test Qt6::Network physicscut_ui physicscut_core)
+target_link_libraries(remote_stt_test PRIVATE Qt6::Test Qt6::Network physicscut_ui physicscut_api
+  physicscut_core)
 add_test(NAME remote_stt COMMAND remote_stt_test)
 
 set(PHYSICSCUT_TEST_MODELS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/models CACHE PATH
@@ -187,6 +245,7 @@ target_compile_definitions(transcribe_test PRIVATE
   PHYSICSCUT_SPEECH="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/speech.opus"
   PHYSICSCUT_TWO_SPEAKERS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/two_speakers.opus")
 target_link_libraries(transcribe_test PRIVATE Qt6::Test Qt6::Quick physicscut_ui physicscut_core)
+add_dependencies(transcribe_test physicscut-stt)
 add_test(NAME transcribe COMMAND transcribe_test)
 
 qt_add_executable(ui_test tests/ui_test.cpp)
@@ -209,7 +268,7 @@ set_target_properties(physicscut export_test remote_stt_test transcribe_test ui_
   QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 if(PHYSICSCUT_QT_TYPE STREQUAL "STATIC_LIBRARY")
   # Same plugin trim as the app; static libtiff's own deps aren't linked.
-  foreach(_t export_test remote_stt_test transcribe_test)
+  foreach(_t export_test remote_stt_test transcribe_test physicscut-stt stt_api_test stt_server_test)
     qt_import_plugins(${_t} EXCLUDE_BY_TYPE imageformats tls
       INCLUDE Qt6::QSchannelBackendPlugin)
   endforeach()

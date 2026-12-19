@@ -323,19 +323,21 @@ std::optional<RemoteTranscript> ParseOpenAiTranscript(const QByteArray& body,
       .usage = usage};
 }
 
-QHttpMultiPart* BuildTranscriptionMultipart(const QByteArray& mp3,
+QHttpMultiPart* BuildTranscriptionMultipart(const QByteArray& audio,
+                                            const QByteArray& filename,
                                             const QString& model,
                                             const QString& language,
                                             bool verbose_json, bool diarize,
-                                            QObject* parent) {
+                                            bool stream, QObject* parent) {
   auto* mp = new QHttpMultiPart(QHttpMultiPart::FormDataType, parent);
-  QHttpPart audio;
-  audio.setHeader(QNetworkRequest::ContentTypeHeader, QByteArray("audio/mpeg"));
-  audio.setHeader(
-      QNetworkRequest::ContentDispositionHeader,
-      QByteArray(R"(form-data; name="file"; filename="audio.mp3")"));
-  audio.setBody(mp3);
-  mp->append(audio);
+  QHttpPart file;
+  file.setHeader(QNetworkRequest::ContentTypeHeader,
+                 filename.endsWith(".wav") ? QByteArray("audio/wav")
+                                           : QByteArray("audio/mpeg"));
+  file.setHeader(QNetworkRequest::ContentDispositionHeader,
+                 R"(form-data; name="file"; filename=")" + filename + '"');
+  file.setBody(audio);
+  mp->append(file);
 
   AddField(mp, "model", model.trimmed().toUtf8());
   const bool openai_diar =
@@ -350,6 +352,7 @@ QHttpMultiPart* BuildTranscriptionMultipart(const QByteArray& mp3,
     }
     if (diarize) AddField(mp, "diarize", "true");
   }
+  if (stream) AddField(mp, "stream", "true");
   const QString lang = language.trimmed();
   if (!lang.isEmpty() && lang != "auto") {
     AddField(mp, "language", lang.toUtf8());

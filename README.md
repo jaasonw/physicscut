@@ -44,7 +44,23 @@ parakeet-quantize bark-f16.bin models/ggml-bark-3.0-q8_0.bin q8_0
 
 ### Speaker detection
 
-Local speaker detection uses Sortformer via [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT). Run `bash scripts/fetch-transcribe.sh` to install the runtime, then enable **Tell speakers apart** before transcribing.
+Local speaker detection uses Sortformer via [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT), built into `physicscut-stt`. Put a Sortformer model in the models folder, then enable **Tell speakers apart** before transcribing.
+
+### Local speech server
+
+Local models run in `physicscut-stt`, a separate executable beside `physicscut`. The app starts it on first use (bound to 127.0.0.1, random port, per-run key) and stops it on exit. It speaks the same OpenAI-compatible API as the cloud providers, so other tools can use it too:
+
+```powershell
+.\physicscut-stt.exe --port 8080 --api-key secret --models-dir X:\models
+```
+
+```powershell
+curl.exe -H "Authorization: Bearer secret" -F file=@clip.mp4 -F model=ggml-large-v3-turbo-q5_0.bin -F response_format=srt http://127.0.0.1:8080/v1/audio/transcriptions
+```
+
+- `GET /v1/models` lists the models folder.
+- `POST /v1/audio/transcriptions` and `/v1/audio/translations` take `file` (any format ffmpeg reads), `model` (file name), `language`, `response_format` (`json`, `text`, `srt`, `vtt`, `verbose_json`, `diarized_json`), `diarize=true` and `stream=true` (server-sent progress events, then the result; closing the connection cancels the job).
+- `--host` defaults to 127.0.0.1. Without `--api-key` (or `PHYSICSCUT_STT_API_KEY`) the server accepts any request.
 
 ## Shortcuts
 
@@ -74,7 +90,7 @@ Local speaker detection uses Sortformer via [transcribe.cpp](https://github.com/
 
 ## Building (Windows, MSYS2)
 
-The default `release` preset builds a portable `physicscut.exe` with Qt6 linked statically. Settings save to `physicscut.ini` beside the executable.
+The default `release` preset builds a portable `physicscut.exe` (Qt6 linked statically) and `physicscut-stt.exe` (Qt6 Core, whisper.cpp, llama.cpp and transcribe.cpp linked statically). Everything they need sits beside them: five ggml DLLs (core plus CPU and Vulkan backends, used only by `physicscut-stt`), `ffmpeg.exe`, `ffprobe.exe`, `models/` and `physicscut.ini`.
 
 1. Install [MSYS2](https://www.msys2.org/) into `C:\msys64` and open the **MSYS2 CLANG64** shell.
 2. Install the toolchain and libraries:
@@ -85,28 +101,30 @@ The default `release` preset builds a portable `physicscut.exe` with Qt6 linked 
      mingw-w64-clang-x86_64-cmake \
      mingw-w64-clang-x86_64-ninja \
      mingw-w64-clang-x86_64-qt6-static \
-     mingw-w64-clang-x86_64-whisper.cpp \
-     mingw-w64-clang-x86_64-llama.cpp
+     mingw-w64-clang-x86_64-vulkan-headers \
+     mingw-w64-clang-x86_64-vulkan-loader \
+     mingw-w64-clang-x86_64-shaderc \
+     mingw-w64-clang-x86_64-spirv-headers
    ```
 
-3. Recommended: MSYS2's static Qt plays video through Media Foundation, which cannot preview AV1. Build a copy with the FFmpeg backend, using the prebuilt decode-only LGPL FFmpeg in `third_party/ffmpeg-lgpl` (needs `mingw-w64-clang-x86_64-dav1d`), then pass it to the first configure:
+3. Build ggml, whisper.cpp, llama.cpp and transcribe.cpp from pinned sources into `build/deps/install` (once; pass a work dir to build elsewhere, then configure with `-DPHYSICSCUT_DEPS_DIR=<work dir>/install`):
+
+   ```bash
+   bash scripts/build-deps.sh
+   ```
+
+4. Recommended: MSYS2's static Qt plays video through Media Foundation, which cannot preview AV1. Build a copy with the FFmpeg backend, using the prebuilt decode-only LGPL FFmpeg in `third_party/ffmpeg-lgpl` (needs `mingw-w64-clang-x86_64-dav1d`), then pass it to the first configure:
 
    ```bash
    bash scripts/build-static-qt-ffmpeg.sh X:/physicscut
    cmake --preset release -DPHYSICSCUT_QT_DIR=X:/physicscut/qt6-static
    ```
 
-4. Build (also stages the speech-to-text DLLs and `ffmpeg.exe`/`ffprobe.exe` beside `physicscut.exe`):
+5. Build (also stages the ggml DLLs and `ffmpeg.exe`/`ffprobe.exe` beside the executables):
 
    ```bash
    cmake --preset release
    cmake --build --preset release --target physicscut
-   ```
-
-5. Optional: download the speaker detection runtime:
-
-   ```bash
-   bash scripts/fetch-transcribe.sh
    ```
 
 6. Run directly without extra `PATH` setup:

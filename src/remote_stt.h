@@ -58,8 +58,11 @@ struct RemoteTranscript {
     const QByteArray& body, Ms duration_ms, QString* error);
 
 // Builds a multipart/form-data payload for POST /audio/transcriptions.
+// filename's extension sets the audio type: .wav, else MP3. stream asks for
+// server-sent events.
 [[nodiscard]] QHttpMultiPart* BuildTranscriptionMultipart(
-    const QByteArray& mp3, const QString& model, const QString& language,
-    bool verbose_json, bool diarize, QObject* parent);
+    const QByteArray& audio, const QByteArray& filename, const QString& model,
+    const QString& language, bool verbose_json, bool diarize, bool stream,
+    QObject* parent);
 
 }  // namespace physicscut
